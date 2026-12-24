@@ -324,7 +324,7 @@ export const AdminSlotsPage: React.FC = () => {
               return (
                 <div
                   key={slot.startTime}
-                  className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                  className={`min-w-0 rounded-xl border p-4 flex flex-col justify-between gap-3 ${
                     isBooked
                       ? 'border-rose-500/40 bg-rose-950/25'
                       : isDisabled
@@ -333,12 +333,12 @@ export const AdminSlotsPage: React.FC = () => {
                   }`}
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="whitespace-nowrap font-mono-tabular text-sm font-bold text-white">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <span className="min-w-0 flex-1 font-mono-tabular text-sm font-bold leading-tight text-white">
                         {formatTimeRange12Hour(slot.startTime, slot.endTime)}
                       </span>
                       <span
-                        className={`text-xs font-bold capitalize ${
+                        className={`shrink-0 text-xs font-bold capitalize ${
                           isBooked
                             ? 'text-rose-300'
                             : isDisabled

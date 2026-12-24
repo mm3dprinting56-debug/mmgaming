@@ -1,20 +1,21 @@
 import { MotionConfig } from 'motion/react';
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { AppProvider, useAppContext } from './context/StoreContext';
 import { TransitionProvider } from './context/TransitionContext';
-import { HomePage } from './pages/customer/HomePage';
-import { BookingPage } from './pages/customer/BookingPage';
-import { ConfirmationPage } from './pages/customer/ConfirmationPage';
-import { AdminLoginPage } from './pages/admin/AdminLoginPage';
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
-import { AdminGamesPage } from './pages/admin/AdminGamesPage';
-import { AdminSlotsPage } from './pages/admin/AdminSlotsPage';
-import { AdminBookingsPage } from './pages/admin/AdminBookingsPage';
-import { AdminReportsPage } from './pages/admin/AdminReportsPage';
-import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
-import { AdminPrintingPage } from './pages/admin/AdminPrintingPage';
-import { AdminCustomersPage } from './pages/admin/AdminCustomersPage';
 import { LoadingScreen } from './components/common/LoadingScreen';
+
+const HomePage = lazy(() => import('./pages/customer/HomePage').then(({ HomePage }) => ({ default: HomePage })));
+const BookingPage = lazy(() => import('./pages/customer/BookingPage').then(({ BookingPage }) => ({ default: BookingPage })));
+const ConfirmationPage = lazy(() => import('./pages/customer/ConfirmationPage').then(({ ConfirmationPage }) => ({ default: ConfirmationPage })));
+const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage').then(({ AdminLoginPage }) => ({ default: AdminLoginPage })));
+const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage').then(({ AdminDashboardPage }) => ({ default: AdminDashboardPage })));
+const AdminGamesPage = lazy(() => import('./pages/admin/AdminGamesPage').then(({ AdminGamesPage }) => ({ default: AdminGamesPage })));
+const AdminSlotsPage = lazy(() => import('./pages/admin/AdminSlotsPage').then(({ AdminSlotsPage }) => ({ default: AdminSlotsPage })));
+const AdminBookingsPage = lazy(() => import('./pages/admin/AdminBookingsPage').then(({ AdminBookingsPage }) => ({ default: AdminBookingsPage })));
+const AdminReportsPage = lazy(() => import('./pages/admin/AdminReportsPage').then(({ AdminReportsPage }) => ({ default: AdminReportsPage })));
+const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage').then(({ AdminSettingsPage }) => ({ default: AdminSettingsPage })));
+const AdminPrintingPage = lazy(() => import('./pages/admin/AdminPrintingPage').then(({ AdminPrintingPage }) => ({ default: AdminPrintingPage })));
+const AdminCustomersPage = lazy(() => import('./pages/admin/AdminCustomersPage').then(({ AdminCustomersPage }) => ({ default: AdminCustomersPage })));
 
 const AppRouter: React.FC = () => {
   const {
@@ -129,7 +130,9 @@ export default function App() {
     <AppProvider>
       <MotionConfig reducedMotion="user">
         <TransitionProvider>
-          <AppRouter />
+          <Suspense fallback={<LoadingScreen label="Preparing MM Gaming Cafe…" />}>
+            <AppRouter />
+          </Suspense>
         </TransitionProvider>
       </MotionConfig>
     </AppProvider>

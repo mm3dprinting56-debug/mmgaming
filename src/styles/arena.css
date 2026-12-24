@@ -167,7 +167,7 @@
 @keyframes mm-live { 70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); } }
 
 /* Station panels: depth + cursor-reactive lighting */
-.mm-station { --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --px: 0px; --py: 0px; position: relative; overflow: hidden; border: 1px solid color-mix(in srgb, var(--glow, var(--mm-accent)) 32%, var(--mm-line)); border-radius: 14px; background: var(--mm-surface); color: var(--mm-text); isolation: isolate; box-shadow: var(--mm-shadow);
+.mm-station { --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --px: 0px; --py: 0px; position: relative; overflow: hidden; border: 0; border-radius: 14px; background: var(--mm-surface); color: var(--mm-text); isolation: isolate; box-shadow: var(--mm-shadow);
   transform: perspective(1000px) rotateX(var(--rx)) rotateY(var(--ry)); transition: transform 260ms var(--mm-ease), box-shadow 260ms; will-change: transform; }
 .mm-station:hover { box-shadow: 0 26px 52px -30px var(--glow, rgba(217,35,29,0.4)); }
 .mm-station__bg { position: absolute; inset: -4%; width: 108%; height: 108%; object-fit: cover; object-position: center; transform: translate3d(var(--px), var(--py), 0) scale(1.04); transition: transform 320ms var(--mm-ease); }
@@ -409,7 +409,7 @@
   .mm-header .mm-header-brand__logo { gap: 0.6rem; }
   .mm-header .mm-header__book-button { display: none; }
   .mm-header .mm-brand-wordmark {
-    font-family: 'Audiowide', var(--mm-display), sans-serif;
+    font-family: var(--mm-display);
     font-size: clamp(1.05rem, 4.8vw, 1.3rem);
     letter-spacing: 0.01em;
   }

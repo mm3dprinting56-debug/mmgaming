@@ -57,7 +57,7 @@ const toOtpSessions = (sessions: DraftSessionInput[]) =>
   }));
 
 export const BookingPage: React.FC = () => {
-  const { store, search, refreshPublicData, getServerNow, navigate } = useAppContext();
+  const { store, search, getServerNow, navigate } = useAppContext();
   const reduced = useReducedMotion();
   const [now, setNow] = useState(() => getServerNow());
   const [holdClock, setHoldClock] = useState(Date.now());
@@ -534,7 +534,6 @@ export const BookingPage: React.FC = () => {
         : await ensureBookingHold(cartSessions);
       const clientRequestId = bookingClientRequestId.current;
       if (!clientRequestId) throw new Error('The booking request could not be initialized.');
-      await refreshPublicData();
       const response = await requestBookingOtp({
         clientRequestId,
         requestId: generateClientRequestId(),
