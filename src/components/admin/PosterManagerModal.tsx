@@ -3,7 +3,6 @@ import {
   ArrowDown,
   ArrowUp,
   Image as ImageIcon,
-  Loader2,
   Plus,
   Star,
   Trash2,
@@ -13,6 +12,7 @@ import {
 import { Game, Poster, Station } from '../../types/models';
 import { useAppContext } from '../../context/StoreContext';
 import { PosterVisual } from '../common/PosterVisual';
+import { HorseLoadingIndicator } from '../common/HorseLoadingIndicator';
 import { ConfirmDialog } from './ConfirmDialog';
 import { StatusBanner, StatusNotice } from './StatusBanner';
 import { processUploadedPosterFile } from '../../services/posterUploadService';
@@ -398,7 +398,7 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
                       <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
                         <label className="btn-vice-primary inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-bold whitespace-nowrap">
                           {isUploadingThis ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            <HorseLoadingIndicator className="h-3.5 w-3.5" />
                           ) : (
                             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
@@ -514,7 +514,7 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
                     }`}
                   >
                     {uploadingKey === 'add-new' ? (
-                      <Loader2 className="h-7 w-7 animate-spin text-pink-400 mb-2" />
+                      <HorseLoadingIndicator className="mb-2 h-7 w-7" />
                     ) : (
                       <ImageIcon className="h-7 w-7 text-pink-300 mb-2" aria-hidden="true" />
                     )}

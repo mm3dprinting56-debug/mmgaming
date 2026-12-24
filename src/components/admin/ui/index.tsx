@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { HorseLoadingIndicator } from '../../common/HorseLoadingIndicator';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
@@ -24,7 +25,7 @@ export const Button: React.FC<ButtonProps> = ({
     disabled={disabled || loading}
     className={`admin-button admin-button--${variant}${fullWidth ? ' admin-button--full' : ''} ${className}`.trim()}
   >
-    {loading && <span className="admin-button__spinner" aria-hidden="true" />}
+    {loading && <HorseLoadingIndicator className="admin-button__horse" />}
     {children}
   </button>
 );

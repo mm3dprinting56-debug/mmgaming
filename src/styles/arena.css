@@ -142,6 +142,10 @@
   line-height: 1;
   white-space: nowrap;
 }
+.mm-header .mm-brand-wordmark {
+  font-size: clamp(1.05rem, 1.55vw, 1.45rem);
+  font-weight: 900;
+}
 .mm-nav-link { position: relative; min-height: 44px; padding: 0.5rem 0.1rem; font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; color: var(--mm-text-dim); transition: color 180ms; }
 .mm-nav-link:hover, .mm-nav-link[data-active='true'] { color: var(--mm-text); }
 .mm-header[data-solid='false'] { color: #fff; }
@@ -376,17 +380,36 @@
   .mm-game-filters::-webkit-scrollbar { display: none; }
   .mm-game-filter {
     flex: 0 0 90px;
-    height: 70px;
+    height: 82px;
     scroll-snap-align: start;
-    gap: 2px;
+    gap: 3px;
     font-size: 13px;
+    padding: 4px 5px;
   }
   .mm-game-filter__image {
-    width: 45px;
-    height: 45px;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
   }
   .mm-game-filter__label {
-    font-size: 13px;
+    flex: 0 0 auto;
+    font-size: 12px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  .mm-header-brand {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 1;
+    transform: translate(-50%, -50%);
+  }
+  .mm-header .mm-header-brand__logo .mm-brand-icon { display: none; }
+  .mm-header .mm-header-brand__logo { gap: 0; }
+  .mm-header .mm-brand-wordmark {
+    font-family: 'Audiowide', var(--mm-display), sans-serif;
+    font-size: clamp(1.05rem, 4.8vw, 1.3rem);
+    letter-spacing: 0.01em;
   }
   .mm-header { transition: none !important; }
   .mm-live-dot { animation: none; box-shadow: none; }

@@ -107,14 +107,14 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({ children }) => {
           <LiveStrip />
         </div>
 
-        <div className="mx-auto flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:h-20 lg:px-[4.75vw]">
+        <div className="relative mx-auto flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:h-20 lg:px-[4.75vw]">
           <button
             type="button"
             onClick={() => (isHome ? goSection('home') : navigate('/'))}
-            className="shrink-0 text-left"
+            className="mm-header-brand shrink-0 text-left"
             aria-label={`${settings.businessName} home`}
           >
-            <BrandLogo businessName={settings.businessName} showName />
+            <BrandLogo businessName={settings.businessName} showName className="mm-header-brand__logo" />
           </button>
 
           <nav aria-label="Primary" className="hidden items-center gap-7 lg:flex">
@@ -138,7 +138,7 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({ children }) => {
                 setMenuOpen(false);
                 goBook('/book');
               }}
-              className="mm-btn mm-btn-primary mm-btn-sm"
+              className="mm-btn mm-btn-primary mm-btn-sm hidden lg:inline-flex"
             >
               Book a slot
             </button>
@@ -165,6 +165,18 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({ children }) => {
               transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             >
               <ul className="px-4 py-3">
+                <li className="pb-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      goBook('/book');
+                    }}
+                    className="mm-btn mm-btn-primary w-full"
+                  >
+                    Book a slot
+                  </button>
+                </li>
                 {NAV_ITEMS.map((n) => (
                   <li key={n.id}>
                     <button
