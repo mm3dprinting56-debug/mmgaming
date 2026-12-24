@@ -401,8 +401,12 @@
     position: static;
     transform: none;
   }
-  .mm-header .mm-header-brand__logo .mm-brand-icon { display: none; }
-  .mm-header .mm-header-brand__logo { gap: 0; }
+  .mm-header .mm-header-brand__logo .mm-brand-icon {
+    display: block;
+    width: 36px;
+    height: 36px;
+  }
+  .mm-header .mm-header-brand__logo { gap: 0.6rem; }
   .mm-header .mm-header__book-button { display: none; }
   .mm-header .mm-brand-wordmark {
     font-family: 'Audiowide', var(--mm-display), sans-serif;
@@ -506,7 +510,11 @@
 @media (max-width: 359px) {
   .mm-header .mm-btn { padding-inline: 0.55rem; font-size: 0.86rem; }
   .mm-header button[aria-label$='home'] { max-width: calc(100vw - 186px); }
-  .mm-header .mm-brand-icon { display: none; }
+  .mm-header .mm-brand-icon {
+    display: block;
+    width: 24px;
+    height: 24px;
+  }
   .mm-header button[aria-label$='home'] > div { gap: 0.35rem; }
   .mm-header button[aria-label$='home'] > div > div:last-child > span:first-child { font-size: 0.78rem; letter-spacing: 0.06em; }
 }
