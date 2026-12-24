@@ -138,7 +138,7 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({ children }) => {
                 setMenuOpen(false);
                 goBook('/book');
               }}
-              className="mm-btn mm-btn-primary mm-btn-sm hidden lg:inline-flex"
+              className="mm-btn mm-btn-primary mm-btn-sm mm-header__book-button"
             >
               Book a slot
             </button>

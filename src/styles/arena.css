@@ -406,6 +406,7 @@
   }
   .mm-header .mm-header-brand__logo .mm-brand-icon { display: none; }
   .mm-header .mm-header-brand__logo { gap: 0; }
+  .mm-header .mm-header__book-button { display: none; }
   .mm-header .mm-brand-wordmark {
     font-family: 'Audiowide', var(--mm-display), sans-serif;
     font-size: clamp(1.05rem, 4.8vw, 1.3rem);
