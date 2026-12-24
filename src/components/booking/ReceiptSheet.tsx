@@ -34,118 +34,159 @@ function getRateUnit(durationMinutes: number, blockCount: number): string {
   return minutesPerBlock === 60 ? 'HR' : `${minutesPerBlock} MIN`;
 }
 
+function formatBookedOn(value: string): string {
+  return new Date(value).toLocaleString('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Kolkata',
+  }).replace(/\b(am|pm)\b/i, (period) => period.toUpperCase());
+}
+
 export const ReceiptSheet: React.FC<ReceiptSheetProps> = ({
   booking,
   settings,
   compactWidth = false,
 }) => {
-  const bookedOn = new Date(booking.createdAt).toLocaleString('en-IN', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).replace(/\b(am|pm)\b/i, (period) => period.toUpperCase());
   const hours = settings.open24Hours
     ? 'Open 24 hours'
     : `Open ${settings.operatingOpenTime} – ${settings.operatingCloseTime}`;
 
   return (
-    <div
-      className={`print-receipt-sheet mx-auto w-full rounded-lg border border-[var(--mm-line)] bg-[var(--mm-surface)] px-5 py-6 text-center text-[var(--mm-text)] shadow-[var(--mm-shadow)] ${
-        compactWidth ? 'max-w-sm' : 'max-w-[420px]'
+    <article
+      className={`print-receipt-sheet mx-auto w-full overflow-hidden border-[6px] border-[#b71c1c] bg-[#090909] px-3 py-4 text-[#f7e8c2] shadow-[0_16px_40px_rgba(0,0,0,0.28)] ${
+        compactWidth ? 'receipt-compact max-w-[300px]' : 'max-w-[420px]'
       }`}
+      style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
     >
-      <header className="flex flex-col items-center border-b border-dashed border-[var(--mm-line)] pb-4">
+      <header className="flex flex-col items-center px-2 pb-4 text-center">
         <img
           src="/images/mm-gaming-cafe-logo.png"
           alt={settings.businessName}
-          className="mb-2 h-32 w-32 object-contain"
+          className="mb-2 h-36 w-36 object-contain"
         />
-        <p className="font-bold uppercase tracking-[0.18em]">★ GAME PASS ★</p>
-        <p className="mt-1 text-xs font-semibold uppercase tracking-wider">
+        <p className="text-xl font-black uppercase tracking-[0.12em] text-[#ffbd22]">
+          ★ GAME PASS ★
+        </p>
+        <p className="mt-2 text-[10px] font-semibold uppercase tracking-[0.32em] text-[#f4e3bf]">
           Booking Receipt · {hours}
         </p>
-        <p className="mt-4 text-sm font-bold uppercase tracking-wider">Show this at the counter</p>
-        <p className="mm-muted mt-1 text-xs">
+        <p className="mt-4 text-xs font-extrabold uppercase tracking-[0.16em] text-[#fff1d2]">
+          Show this at the counter
+        </p>
+        <p className="mt-1 text-[11px] text-[#d3c4a4]">
           {settings.printerPreferences.footerNote ||
             'Arrive 5 minutes before your booked time.'}
         </p>
       </header>
 
-      {settings.printerPreferences.includeDisclaimerOnReceipt && (
-        <p className="border-b border-dashed border-[var(--mm-line)] py-3 text-left text-xs leading-relaxed">
-          <strong>Disclaimer accepted:</strong> {settings.disclaimerText}
-        </p>
-      )}
+      <div
+        aria-hidden="true"
+        className="-mx-1 h-3"
+        style={{
+          background:
+            'radial-gradient(circle at 6px 6px, #f3e7c9 5px, transparent 5.5px) 0 0 / 12px 12px repeat-x',
+        }}
+      />
 
-      <section className="space-y-2 border-b border-dashed border-[var(--mm-line)] py-4 text-left">
-        <div>
-          <p className="mm-subtle text-[10px] font-bold uppercase tracking-[0.18em]">Booking ID</p>
-          <p className="font-mono-tabular text-lg font-bold tracking-wider">{booking.id}</p>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="min-w-0">
-            <p className="mm-subtle text-[10px] font-bold uppercase tracking-[0.18em]">Player</p>
-            <p className="break-words font-semibold">{booking.customer.name}</p>
-          </div>
-          <div className="min-w-0">
-            <p className="mm-subtle text-[10px] font-bold uppercase tracking-[0.18em]">Mobile</p>
-            <p className="font-mono-tabular text-sm font-semibold">
-              {formatReceiptMobile(booking.customer.mobile)}
-            </p>
-          </div>
-        </div>
-        <div>
-          <p className="mm-subtle text-[10px] font-bold uppercase tracking-[0.18em]">Booked on</p>
-          <p className="font-mono-tabular text-sm">{bookedOn}</p>
-        </div>
-      </section>
+      <section className="bg-[#f3e7c9] px-4 pb-4 pt-2 text-[#21180f]">
+        {settings.printerPreferences.includeDisclaimerOnReceipt && (
+          <p className="border-b border-dashed border-[#b9aa8d] pb-3 text-xs leading-relaxed">
+            <strong>Disclaimer accepted:</strong> {settings.disclaimerText}
+          </p>
+        )}
 
-      <section className="border-b border-dashed border-[var(--mm-line)] py-4 text-left">
-        <p className="mb-2 text-center text-xs font-bold uppercase tracking-[0.18em]">Your game</p>
-        <div className="space-y-4">
-          {booking.sessions.map((session) => (
-            <div key={session.id} className="border-t border-dashed border-[var(--mm-line)] pt-3 first:border-0 first:pt-0">
-              <p className="font-bold">{session.gameName}</p>
-              <p className="mm-muted text-sm uppercase tracking-wide">
-                {session.stationName.replace(/\s*[–—-]\s*/g, ' · ')}
-              </p>
-              <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                <span className="mm-subtle font-bold uppercase tracking-wider">Date</span>
-                <span className="text-right">{formatReadableDate(session.date)}</span>
-                <span className="mm-subtle font-bold uppercase tracking-wider">Time</span>
-                <span className="text-right font-mono-tabular">
-                  {formatTimeRange12Hour(session.startTime, session.endTime)}
-                </span>
-                <span className="mm-subtle font-bold uppercase tracking-wider">Duration</span>
-                <span className="text-right">{formatDuration(session.durationMinutes)}</span>
+        <div className="flex items-start justify-between gap-2 border-b border-dashed border-[#b9aa8d] py-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#765f42]">Booking ID</p>
+            <p className="mt-1 break-all font-mono text-lg font-black tracking-wide">{booking.id}</p>
+          </div>
+          <span className="mt-2 shrink-0 -rotate-3 border-2 border-[#b71c1c] px-2 py-1 text-[10px] font-black uppercase tracking-wide text-[#b71c1c]">
+            {booking.status}
+          </span>
+        </div>
+
+        <dl className="space-y-2 border-b border-dashed border-[#b9aa8d] py-3 text-xs">
+          <div className="flex items-start justify-between gap-3">
+            <dt className="font-bold uppercase tracking-[0.16em] text-[#765f42]">Player</dt>
+            <dd className="break-words text-right font-bold">{booking.customer.name}</dd>
+          </div>
+          <div className="flex items-start justify-between gap-3">
+            <dt className="font-bold uppercase tracking-[0.16em] text-[#765f42]">Mobile</dt>
+            <dd className="text-right font-mono font-bold">{formatReceiptMobile(booking.customer.mobile)}</dd>
+          </div>
+          <div className="flex items-start justify-between gap-3">
+            <dt className="font-bold uppercase tracking-[0.16em] text-[#765f42]">Booked on</dt>
+            <dd className="text-right font-semibold">{formatBookedOn(booking.createdAt)}</dd>
+          </div>
+        </dl>
+
+        <div className="mt-3 overflow-hidden border border-[#b71c1c]">
+          <p className="bg-[#b71c1c] px-3 py-2 text-xs font-black uppercase tracking-[0.2em] text-white">
+            Your game
+          </p>
+          {booking.sessions.map((session, index) => (
+            <div
+              key={session.id}
+              className={`px-3 py-3 ${index > 0 ? 'border-t border-dashed border-[#b9aa8d]' : ''}`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <p className="break-words text-sm font-black">{session.gameName}</p>
+                <p className="shrink-0 text-[10px] font-bold uppercase text-[#765f42]">
+                  {session.stationName.replace(/\s*[–—-]\s*/g, ' · ')}
+                </p>
               </div>
-              <div className="mt-3 flex items-start justify-between gap-3 border-t border-dashed border-[var(--mm-line)] pt-2 text-sm">
-                <span className="min-w-0 text-xs font-semibold uppercase leading-relaxed tracking-wide">
-                  Session fee ({session.blockCount} × {settings.currencySymbol}{' '}
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+                <dt className="font-bold uppercase tracking-wider text-[#765f42]">Date</dt>
+                <dd className="text-right">{formatReadableDate(session.date)}</dd>
+                <dt className="font-bold uppercase tracking-wider text-[#765f42]">Time</dt>
+                <dd className="text-right font-mono">
+                  {formatTimeRange12Hour(session.startTime, session.endTime)}
+                </dd>
+                <dt className="font-bold uppercase tracking-wider text-[#765f42]">Duration</dt>
+                <dd className="text-right">{formatDuration(session.durationMinutes)}</dd>
+              </dl>
+              <div className="mt-2 flex items-start justify-between gap-2 border-t border-dashed border-[#b9aa8d] pt-2 text-[11px]">
+                <span className="font-semibold uppercase leading-relaxed">
+                  Session fee ({session.blockCount} × {settings.currencySymbol}
                   {session.capturedRate.toLocaleString('en-IN')} /{' '}
                   {getRateUnit(session.durationMinutes, session.blockCount)})
                 </span>
-                <span className="shrink-0 font-mono-tabular font-bold">
+                <span className="shrink-0 font-mono font-black">
                   {formatCurrency(session.total, settings.currencySymbol)}
                 </span>
               </div>
             </div>
           ))}
         </div>
+
+        <div className="border-b-2 border-dotted border-[#8d1b16] py-3 text-center">
+          <p className="text-xs font-black uppercase tracking-[0.28em]">Total</p>
+          <div className="mt-1 flex items-center justify-between gap-3 text-xs font-black uppercase">
+            <span>Pay at counter</span>
+            <span className="font-mono text-xl text-[#a51d18]">
+              {formatCurrency(booking.total, settings.currencySymbol)}
+            </span>
+          </div>
+        </div>
       </section>
 
-      <section className="space-y-1 py-4">
-        <p className="text-lg font-bold uppercase tracking-[0.18em]">Total</p>
-        <p className="flex items-center justify-between gap-3 text-sm font-bold uppercase tracking-wider">
-          <span>Pay at counter</span>
-          <span className="font-mono-tabular text-xl">
-            {formatCurrency(booking.total, settings.currencySymbol)}
+      <footer className="flex flex-col items-center px-2 pt-4 text-center">
+        <a
+          href="https://g.page/r/CTfRpBX8vcNmEAE/review"
+          target="_blank"
+          rel="noreferrer"
+          className="flex flex-col items-center text-[#ffbd22] no-underline"
+        >
+          <img
+            src="/images/google-review-qr.png"
+            alt="Scan to review MM Gaming Cafe on Google"
+            className="mb-2 h-28 w-28 bg-white object-contain p-1"
+          />
+          <span className="text-[10px] font-black uppercase tracking-[0.16em]">
+            Scan to review us on Google
           </span>
-        </p>
-      </section>
-
-      <footer className="border-t border-dashed border-[var(--mm-line)] pt-3">
-        <p className="text-sm font-bold uppercase tracking-[0.22em]">{booking.status}</p>
+        </a>
       </footer>
-    </div>
+    </article>
   );
 };

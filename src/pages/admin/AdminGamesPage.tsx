@@ -19,12 +19,6 @@ import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { StatusBanner, StatusNotice } from '../../components/admin/StatusBanner';
 import { POSTER_PRESETS, PosterManagerModal } from '../../components/admin/PosterManagerModal';
 import { Game, StationId } from '../../types/models';
-import {
-  addGame,
-  deleteGame,
-  toggleGameEnabled,
-  updateGame,
-} from '../../services/catalogService';
 import { processUploadedPosterFile } from '../../services/posterUploadService';
 import { ASSET_PATHS } from '../../data/seedData';
 import { formatCurrency, getDefaultPricePerHour, getGamePricePerHour } from '../../utils/priceCalculator';
@@ -38,7 +32,7 @@ interface FieldErrors {
 }
 
 export const AdminGamesPage: React.FC = () => {
-  const { store } = useAppContext();
+  const { store, runAdminAction } = useAppContext();
 
   // Filter & Search state
   const [stationFilter, setStationFilter] = useState<'all' | StationId>('all');
@@ -122,19 +116,32 @@ export const AdminGamesPage: React.FC = () => {
 
     setUploadingAddPoster(true);
     setAddErrors((prev) => ({ ...prev, poster: undefined }));
-    const res = await processUploadedPosterFile(file);
-    setUploadingAddPoster(false);
-
-    if (!res.ok) {
-      setAddErrors((prev) => ({ ...prev, poster: res.error }));
-      return;
+    try {
+      const processed = await processUploadedPosterFile(file);
+      if (!processed.ok) {
+        setAddErrors((prev) => ({ ...prev, poster: processed.error }));
+        return;
+      }
+      const result = await runAdminAction('uploadPoster', {
+        fileName: file.name,
+        dataUrl: processed.dataUrl,
+      });
+      if (typeof result.imagePath !== 'string') {
+        throw new Error('The server did not return the uploaded poster URL.');
+      }
+      setNewPosterPath(result.imagePath);
+      setNewPosterLabel(file.name);
+    } catch (error) {
+      setAddErrors((prev) => ({
+        ...prev,
+        poster: error instanceof Error ? error.message : 'Poster upload failed.',
+      }));
+    } finally {
+      setUploadingAddPoster(false);
     }
-
-    setNewPosterPath(res.dataUrl);
-    setNewPosterLabel(file.name);
   };
 
-  const handleAddGameSubmit = (e: React.FormEvent) => {
+  const handleAddGameSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: FieldErrors = {};
     if (!newName.trim()) {
@@ -149,21 +156,22 @@ export const AdminGamesPage: React.FC = () => {
       return;
     }
 
-    const res = addGame({
-      stationId: newStationId,
-      name: newName,
-      description: newDesc.trim() || `Play ${newName.trim()} on our dedicated gaming setup.`,
-      pricePerHour: numericPrice,
-      enabled: newEnabled,
-      status: newStatus,
-      comingSoon: newStatus === 'Coming soon',
-      highlights: newHighlights.split(',').map((v) => v.trim()).filter(Boolean),
-      videoPath: newVideoPath.trim(),
-      displayOrder: Number(newDisplayOrder) || 0,
-      posterImagePath: newPosterPath,
-    });
-    if (!res.ok) {
-      setAddErrors({ general: res.error });
+    try {
+      await runAdminAction('addGame', {
+        stationId: newStationId,
+        name: newName,
+        description: newDesc.trim() || `Play ${newName.trim()} on our dedicated gaming setup.`,
+        pricePerHour: numericPrice,
+        enabled: newEnabled,
+        status: newStatus,
+        comingSoon: newStatus === 'Coming soon',
+        highlights: newHighlights.split(',').map((v) => v.trim()).filter(Boolean),
+        videoPath: newVideoPath.trim(),
+        displayOrder: Number(newDisplayOrder) || 0,
+        posterImagePath: newPosterPath,
+      });
+    } catch (error) {
+      setAddErrors({ general: error instanceof Error ? error.message : 'Could not add the game.' });
       return;
     }
 
@@ -188,7 +196,7 @@ export const AdminGamesPage: React.FC = () => {
     setEditErrors({});
   };
 
-  const handleEditSubmit = (e: React.FormEvent) => {
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGame) return;
 
@@ -205,19 +213,21 @@ export const AdminGamesPage: React.FC = () => {
       return;
     }
 
-    const res = updateGame(editingGame.id, {
-      name: editName,
-      description: editDesc,
-      pricePerHour: numericPrice,
-      status: editStatus,
-      enabled: editStatus !== 'Hidden',
-      comingSoon: editStatus === 'Coming soon',
-      videoPath: editVideoPath.trim(),
-      highlights: editHighlights.split(',').map((v) => v.trim()).filter(Boolean),
-      displayOrder: Number(editDisplayOrder) || 0,
-    });
-    if (!res.ok) {
-      setEditErrors({ general: res.error });
+    try {
+      await runAdminAction('updateGame', {
+        gameId: editingGame.id,
+        name: editName,
+        description: editDesc,
+        pricePerHour: numericPrice,
+        status: editStatus,
+        enabled: editStatus !== 'Hidden',
+        comingSoon: editStatus === 'Coming soon',
+        videoPath: editVideoPath.trim(),
+        highlights: editHighlights.split(',').map((v) => v.trim()).filter(Boolean),
+        displayOrder: Number(editDisplayOrder) || 0,
+      });
+    } catch (error) {
+      setEditErrors({ general: error instanceof Error ? error.message : 'Could not save game changes.' });
       return;
     }
 
@@ -226,12 +236,10 @@ export const AdminGamesPage: React.FC = () => {
     showNotice(`Saved changes for "${updatedTitle}" and updated the Customer Website.`);
   };
 
-  const handleConfirmDeleteGame = () => {
+  const handleConfirmDeleteGame = async () => {
     if (!gameToDelete) return;
-    const res = deleteGame(gameToDelete.id);
-    if (!res.ok) {
-      showNotice(res.error, 'error');
-    } else {
+    try {
+      await runAdminAction('deleteGame', { gameId: gameToDelete.id });
       const hasBookings = store.bookings.some((b) => b.sessions.some((s) => s.gameId === gameToDelete.id));
       showNotice(
         hasBookings
@@ -239,6 +247,8 @@ export const AdminGamesPage: React.FC = () => {
           : `Deleted "${gameToDelete.name}" from the live catalogue.`
       );
       if (posterGameId === gameToDelete.id) setPosterGameId(null);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not remove the game.', 'error');
     }
     setGameToDelete(null);
   };
@@ -463,14 +473,13 @@ export const AdminGamesPage: React.FC = () => {
                         aria-checked={game.enabled}
                         aria-label={`Enable or disable ${game.name}`}
                         onClick={() => {
-                          const res = toggleGameEnabled(game.id);
-                          if (!res.ok) {
-                            showNotice(res.error, 'error');
-                            return;
-                          }
-                          showNotice(
-                            `${game.name} is now ${!game.enabled ? 'Live' : 'Hidden'} on the Customer Website.`
-                          );
+                          void runAdminAction('toggleGameEnabled', { gameId: game.id })
+                            .then(() => showNotice(
+                              `${game.name} is now ${!game.enabled ? 'Live' : 'Hidden'} on the Customer Website.`
+                            ))
+                            .catch((error: unknown) =>
+                              showNotice(error instanceof Error ? error.message : 'Could not update the game.', 'error')
+                            );
                         }}
                         className={`relative inline-flex h-5 w-10 items-center rounded-full border transition-colors ${
                           game.enabled
@@ -493,12 +502,16 @@ export const AdminGamesPage: React.FC = () => {
                           aria-label={`Toggle coming-soon status for ${game.name}`}
                           onClick={() => {
                             const next = !isGameComingSoon(game);
-                            const res = updateGame(game.id, { comingSoon: next });
-                            if (!res.ok) {
-                              showNotice(res.error, 'error');
-                              return;
-                            }
-                            showNotice(`${game.name} ${next ? 'marked coming soon' : 'made available for booking'}.`);
+                            void runAdminAction('updateGame', {
+                              gameId: game.id,
+                              comingSoon: next,
+                            })
+                              .then(() => showNotice(
+                                `${game.name} ${next ? 'marked coming soon' : 'made available for booking'}.`
+                              ))
+                              .catch((error: unknown) =>
+                                showNotice(error instanceof Error ? error.message : 'Could not update the game.', 'error')
+                              );
                           }}
                           className={`relative inline-flex h-5 w-10 items-center rounded-full border transition-colors ${
                             isGameComingSoon(game)
@@ -521,7 +534,7 @@ export const AdminGamesPage: React.FC = () => {
       {/* ADD NEW GAME MODAL */}
       {showAddModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/80 p-3 sm:items-center sm:p-5"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-game-modal-title"
@@ -532,9 +545,9 @@ export const AdminGamesPage: React.FC = () => {
           <form
             onSubmit={handleAddGameSubmit}
             noValidate
-            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-pink-500/35 bg-[#140a24]"
+            className="flex max-h-[calc(100dvh-1.5rem)] min-h-0 w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-pink-500/35 bg-[#140a24] sm:max-h-[calc(100dvh-2.5rem)]"
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
               <div>
                 <h2
                   id="add-game-modal-title"
@@ -556,7 +569,7 @@ export const AdminGamesPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 space-y-4">
               {addErrors.general && (
                 <StatusBanner notice={{ type: 'error', text: addErrors.general }} />
               )}
@@ -751,7 +764,7 @@ export const AdminGamesPage: React.FC = () => {
               </label>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 border-t border-white/10 bg-[#10071d] px-5 py-3.5">
+            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-white/10 bg-[#10071d] px-5 py-3.5">
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
@@ -775,7 +788,7 @@ export const AdminGamesPage: React.FC = () => {
       {/* EDIT GAME MODAL */}
       {editingGame && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/80 p-3 sm:items-center sm:p-5"
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-game-modal-title"
@@ -786,9 +799,9 @@ export const AdminGamesPage: React.FC = () => {
           <form
             onSubmit={handleEditSubmit}
             noValidate
-            className="w-full max-w-lg overflow-hidden rounded-xl border border-pink-500/35 bg-[#140a24]"
+            className="flex max-h-[calc(100dvh-1.5rem)] min-h-0 w-full max-w-lg flex-col overflow-hidden rounded-xl border border-pink-500/35 bg-[#140a24] sm:max-h-[calc(100dvh-2.5rem)]"
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
               <div>
                 <h2
                   id="edit-game-modal-title"
@@ -810,7 +823,7 @@ export const AdminGamesPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="px-5 py-5 space-y-4">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 space-y-4">
               {editErrors.general && (
                 <StatusBanner notice={{ type: 'error', text: editErrors.general }} />
               )}
@@ -907,7 +920,7 @@ export const AdminGamesPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 border-t border-white/10 bg-[#10071d] px-5 py-3.5">
+            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-white/10 bg-[#10071d] px-5 py-3.5">
               <button
                 type="button"
                 onClick={() => setEditingGame(null)}

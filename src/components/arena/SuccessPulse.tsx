@@ -1,6 +1,5 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { Check } from 'lucide-react';
 import { useMediaQuery } from './hooks';
 
 const PARTICLES = Array.from({ length: 16 }, (_, i) => {
@@ -9,7 +8,7 @@ const PARTICLES = Array.from({ length: 16 }, (_, i) => {
   return { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist, size: 3 + (i % 3) };
 });
 
-/** Short blue light-pulse overlay shown for ~0.9s while a confirmed booking opens. */
+/** Brief brand-colored success pulse shown while the confirmed booking opens. */
 export const SuccessPulse: React.FC = () => {
   const isMobile = useMediaQuery('(max-width: 767px)');
   const particles = isMobile ? PARTICLES.filter((_, index) => index % 3 === 0) : PARTICLES;
@@ -46,8 +45,19 @@ export const SuccessPulse: React.FC = () => {
         animate={{ scale: 1, opacity: 1 }}
         transition={{ delay: 0.1, duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
       >
-        <span className="mm-success-icon flex h-16 w-16 items-center justify-center rounded-full bg-[var(--mm-cinema-blue)] shadow-[0_0_40px_rgba(59,107,255,0.8)]">
-          <Check className="h-8 w-8 text-white" strokeWidth={3} />
+        <span className="mm-success-icon flex h-16 w-16 items-center justify-center rounded-full bg-[var(--mm-brand-accent)] shadow-[0_0_40px_rgba(217,35,29,0.8)]">
+          <motion.svg className="h-8 w-8" viewBox="0 0 24 24" fill="none">
+            <motion.path
+              d="m5 12 4 4L19 6"
+              stroke="white"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ delay: 0.22, duration: 0.36, ease: 'easeOut' }}
+            />
+          </motion.svg>
         </span>
         <span className="mm-display text-3xl">Booked</span>
       </motion.div>

@@ -8,12 +8,19 @@ import {
   validateSessionRequest,
 } from '../services/bookingEngine';
 import { calculateSessionQuote } from './priceCalculator';
-import { getTodayDateString, sessionsOverlap } from './dateTime';
+import { getCafeDateString, getCafeMinutes, sessionsOverlap } from './dateTime';
 import { calculateDailyReport } from './reportCalculator';
 
-const testNow = new Date('2026-12-08T08:00:00');
+const cafeDate = (time: string) => new Date(`2026-12-08T${time}+05:30`);
+const testNow = cafeDate('08:00:00');
 
 describe('Game Centre Booking Engine — Core Rules', () => {
+  it('uses the cafe timezone for server timestamps', () => {
+    const now = new Date('2026-12-08T19:00:00.000Z');
+    assert.equal(getCafeDateString(now), '2026-12-09');
+    assert.equal(getCafeMinutes(now), 30);
+  });
+
   it('calculates hourly block counts and session totals accurately', () => {
     const q60 = calculateSessionQuote('10:00', '11:00', 300);
     assert.equal(q60.durationMinutes, 60);
@@ -27,8 +34,8 @@ describe('Game Centre Booking Engine — Core Rules', () => {
   });
 
   it('rejects bookings shorter than one hour or misaligned with hourly slots', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
 
     const resShort = buildConfirmedBooking(
       store,
@@ -49,9 +56,9 @@ describe('Game Centre Booking Engine — Core Rules', () => {
     assert.equal(resMisaligned.ok, false);
   });
 
-  it('generates 24 hourly slots and keeps legacy half-hour bookings blocking their hour', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+  it('hides elapsed hourly slots and keeps legacy half-hour bookings blocking their hour', () => {
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
     store.bookings.push({
       id: 'GC-LEGACY-BOOKING',
       customer: { name: 'Legacy Customer', mobile: '9876543210' },
@@ -77,9 +84,10 @@ describe('Game Centre Booking Engine — Core Rules', () => {
     });
 
     const slots = getComputedSlotsForStation(store, 'ps5', today, testNow);
-    assert.equal(slots.length, 24);
+    assert.equal(slots.length, 16);
     assert.equal(slots.find((slot) => slot.startTime === '09:00')?.status, 'booked');
     assert.equal(slots.find((slot) => slot.startTime === '10:00')?.status, 'available');
+    assert.equal(slots.some((slot) => slot.startTime === '07:00'), false);
     assert.equal(validateSessionRequest(store, {
       id: 'legacy-hour-conflict',
       stationId: 'ps5',
@@ -90,20 +98,18 @@ describe('Game Centre Booking Engine — Core Rules', () => {
     }, testNow).valid, false);
   });
 
-  it('disables past and elapsed same-day slots and rejects invalid booking dates', () => {
-    const now = new Date('2026-12-08T10:30:00');
+  it('hides slots outside the grace window and rejects invalid booking dates', () => {
+    const now = cafeDate('10:30:00');
     const store = createSeedData(now);
-    const today = getTodayDateString(now);
+    const today = getCafeDateString(now);
     const slots = getComputedSlotsForStation(store, 'ps5', today, now);
 
-    assert.equal(slots.find((slot) => slot.startTime === '10:00')?.status, 'disabled');
-    assert.equal(slots.find((slot) => slot.startTime === '10:00')?.reason, 'Past time');
+    assert.equal(slots.some((slot) => slot.startTime === '10:00'), false);
     assert.equal(slots.find((slot) => slot.startTime === '11:00')?.status, 'booked');
     assert.equal(slots.find((slot) => slot.startTime === '12:00')?.status, 'available');
     assert.equal(
-      getComputedSlotsForStation(store, 'ps5', '2026-12-07', now)
-        .every((slot) => slot.status === 'disabled'),
-      true
+      getComputedSlotsForStation(store, 'ps5', '2026-12-07', now).length,
+      0
     );
 
     const expiredSession = {
@@ -117,14 +123,74 @@ describe('Game Centre Booking Engine — Core Rules', () => {
     const invalidDateSession = { ...expiredSession, date: '2026-02-30', startTime: '12:00', endTime: '13:00' };
     const pastDateSession = { ...expiredSession, date: '2026-12-07', startTime: '12:00', endTime: '13:00' };
 
-    assert.match(validateSessionRequest(store, expiredSession, now).error || '', /has not passed/i);
+    assert.match(validateSessionRequest(store, expiredSession, now).error || '', /grace period/i);
     assert.match(validateSessionRequest(store, invalidDateSession, now).error || '', /date is invalid/i);
     assert.match(validateSessionRequest(store, pastDateSession, now).error || '', /already passed/i);
   });
 
+  it('keeps a slot selectable during the first 14 minutes and 59 seconds after its start', () => {
+    const now = cafeDate('12:10:00');
+    const store = createSeedData(now);
+    store.bookings = [];
+    store.publicBookedRanges = [];
+    const today = getCafeDateString(now);
+    const session = {
+      id: 'grace-window',
+      stationId: 'ps5' as const,
+      gameId: 'gta-6',
+      date: today,
+      startTime: '12:00',
+      endTime: '13:00',
+    };
+
+    assert.equal(
+      getComputedSlotsForStation(store, 'ps5', today, cafeDate('12:10:00'))
+        .some((slot) => slot.startTime === '12:00' && slot.status === 'available'),
+      true
+    );
+    assert.equal(validateSessionRequest(store, session, cafeDate('12:14:00')).valid, true);
+    assert.equal(
+      getComputedSlotsForStation(store, 'ps5', today, cafeDate('12:14:00'))
+        .some((slot) => slot.startTime === '12:00'),
+      true
+    );
+    assert.equal(
+      getComputedSlotsForStation(store, 'ps5', today, cafeDate('12:15:00'))
+        .some((slot) => slot.startTime === '12:00'),
+      false
+    );
+    assert.equal(validateSessionRequest(store, session, cafeDate('12:15:00')).valid, false);
+  });
+
+  it('uses public booked ranges without exposing booking or customer details', () => {
+    const store = createSeedData(cafeDate('10:00:00'));
+    store.bookings = [];
+    store.publicBookedRanges = [
+      { stationId: 'ps5', date: '2026-12-09', startTime: '13:00', endTime: '14:00' },
+    ];
+
+    const slots = getComputedSlotsForStation(store, 'ps5', '2026-12-09', testNow);
+    const bookedSlot = slots.find((slot) => slot.startTime === '13:00');
+    assert.equal(bookedSlot?.status, 'booked');
+    assert.equal(bookedSlot?.bookingId, undefined);
+    assert.equal(bookedSlot?.customerName, undefined);
+    assert.equal(bookedSlot?.gameName, undefined);
+    assert.equal(
+      validateSessionRequest(store, {
+        id: 'public-range-conflict',
+        stationId: 'ps5',
+        gameId: 'gta-6',
+        date: '2026-12-09',
+        startTime: '13:00',
+        endTime: '14:00',
+      }, testNow).valid,
+      false
+    );
+  });
+
   it('prevents overlapping bookings on the same physical station (including shared PS4 games)', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
 
     // PS4 already has GTA 5 booked from 14:00–15:00 in seed data.
     // Booking God of War 3 on PS4 from 14:00–15:00 MUST fail!
@@ -157,8 +223,8 @@ describe('Game Centre Booking Engine — Core Rules', () => {
   });
 
   it('allows simultaneous bookings on DIFFERENT physical stations under one unique Booking ID', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
 
     const res = buildConfirmedBooking(
       store,
@@ -183,8 +249,8 @@ describe('Game Centre Booking Engine — Core Rules', () => {
   });
 
   it('blocks multi-session checkout atomically if ANY session conflicts with another or a disabled slot', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
 
     // System 13:00–13:30 is disabled in seed data, so its containing hour is unavailable.
     const res = buildConfirmedBooking(
@@ -205,8 +271,8 @@ describe('Game Centre Booking Engine — Core Rules', () => {
   });
 
   it('requires disclaimer acceptance and valid customer details', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
 
     const res = buildConfirmedBooking(
       store,
@@ -219,8 +285,8 @@ describe('Game Centre Booking Engine — Core Rules', () => {
   });
 
   it('rejects bookings for coming-soon games but allows them after they become available', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
     const session = {
       id: 'jcb-coming-soon',
       stationId: 'jcb-sand' as const,
@@ -258,8 +324,8 @@ describe('Game Centre Booking Engine — Core Rules', () => {
   });
 
   it('releases cancelled booking slots back to available and excludes cancelled bookings from daily revenue', () => {
-    const store = createSeedData(new Date('2026-12-08T10:00:00'));
-    const today = getTodayDateString(new Date('2026-12-08T10:00:00'));
+    const store = createSeedData(cafeDate('10:00:00'));
+    const today = getCafeDateString(cafeDate('10:00:00'));
 
     // Seed has a Cancelled booking on jcb-sand 15:00–15:30 -> its hour is available.
     const jcbSlots = getComputedSlotsForStation(store, 'jcb-sand', today, testNow);

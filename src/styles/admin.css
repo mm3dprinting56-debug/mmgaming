@@ -435,15 +435,21 @@
   position: fixed;
   z-index: 100;
   inset: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: color-mix(in srgb, var(--mm-text) 42%, transparent);
   padding: 20px;
 }
 
 .admin-dialog {
   width: min(100%, 520px);
+  max-height: calc(100dvh - 40px);
+  margin-block: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--admin-border);
   border-radius: var(--admin-card-radius);
   background: var(--admin-surface);
@@ -453,7 +459,7 @@
 
 .admin-dialog--drawer {
   width: min(100%, 520px);
-  min-height: 100%;
+  max-height: calc(100dvh - 40px);
   margin-left: auto;
   border-radius: 12px 0 0 12px;
 }
@@ -1211,12 +1217,12 @@
     padding: 0 !important;
   }
 
-  .admin-shell .print-receipt-sheet,
-  .admin-shell .print-receipt-sheet * {
-    border-color: #111111 !important;
-    background: var(--mm-white) !important;
+  .admin-shell .print-receipt-sheet {
+    border-color: #b71c1c !important;
+    background: #090909 !important;
     box-shadow: none !important;
-    color: #111111 !important;
-    text-shadow: none !important;
+    color: #f7e8c2 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }

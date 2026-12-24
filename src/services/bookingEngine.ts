@@ -9,7 +9,8 @@ import {
 } from '../types/models';
 import {
   BLOCK_DURATION_MINUTES,
-  getTodayDateString,
+  getCafeDateString,
+  getCafeMinutes,
   getHourlySlotsOverlapping,
   isValidDateString,
   isValidSlotAlignedRange,
@@ -125,9 +126,33 @@ export function getComputedSlotsForStation(
 
   const disabledOverrides = overridesForDay.filter((ov) => ov.state === 'disabled');
 
-  const activeBookings = getActiveSessionsForStationDate(store, stationId, date);
-  const today = getTodayDateString(now);
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const activeBookings: Array<{
+    bookingId?: string;
+    customerName?: string;
+    session: BookedSession;
+  }> = [
+    ...getActiveSessionsForStationDate(store, stationId, date),
+    ...(store.publicBookedRanges || [])
+      .filter((range) => range.stationId === stationId && range.date === date)
+      .map((range) => ({
+        session: {
+          id: 'public-booked-range',
+          stationId: range.stationId,
+          stationName: '',
+          gameId: '',
+          gameName: '',
+          date: range.date,
+          startTime: range.startTime,
+          endTime: range.endTime,
+          durationMinutes: timeToMinutes(range.endTime) - timeToMinutes(range.startTime),
+          blockCount: 0,
+          capturedRate: 0,
+          total: 0,
+        },
+      })),
+  ];
+  const today = getCafeDateString(now);
+  const currentMinutes = getCafeMinutes(now);
 
   // Ensure any slot currently occupied by an active booking always appears
   for (const active of activeBookings) {
@@ -147,7 +172,18 @@ export function getComputedSlotsForStation(
     (a, b) => timeToMinutes(a) - timeToMinutes(b)
   );
 
-  return sortedStarts.map((startTime) => {
+  const visibleStarts = sortedStarts.filter((startTime) => {
+    if (!isValidDateString(date) || date < today) return false;
+    if (date !== today) return true;
+    const startMinutes = timeToMinutes(startTime);
+    const endMinutes = timeToMinutes(slotMap.get(startTime)!.endTime);
+    return (
+      currentMinutes < startMinutes + 15 &&
+      currentMinutes < endMinutes
+    );
+  });
+
+  return visibleStarts.map((startTime) => {
     const base = slotMap.get(startTime)!;
     const occupying = activeBookings.find((item) =>
       sessionsOverlap(base.startTime, base.endTime, item.session.startTime, item.session.endTime)
@@ -161,7 +197,7 @@ export function getComputedSlotsForStation(
         endTime: base.endTime,
         status: 'booked',
         bookingId: occupying.bookingId,
-        gameName: occupying.session.gameName,
+        gameName: occupying.session.gameName || undefined,
         customerName: occupying.customerName,
         isCustomAdded: base.isCustomAdded,
       };
@@ -178,22 +214,6 @@ export function getComputedSlotsForStation(
         endTime: base.endTime,
         status: 'disabled',
         reason: disabledOverride.reason || 'Unavailable',
-        isCustomAdded: base.isCustomAdded,
-      };
-    }
-
-    if (
-      !isValidDateString(date) ||
-      date < today ||
-      (date === today && timeToMinutes(base.startTime) <= currentMinutes)
-    ) {
-      return {
-        stationId,
-        date,
-        startTime: base.startTime,
-        endTime: base.endTime,
-        status: 'disabled',
-        reason: 'Past time',
         isCustomAdded: base.isCustomAdded,
       };
     }
@@ -258,15 +278,18 @@ export function validateSessionRequest(
   if (!isValidDateString(session.date)) {
     return { valid: false, error: 'Selected date is invalid.' };
   }
-  const today = getTodayDateString(now);
+  const today = getCafeDateString(now);
   if (session.date < today) {
     return { valid: false, error: 'Cannot book a date that has already passed.' };
   }
   if (
     session.date === today &&
-    timeToMinutes(session.startTime) <= now.getHours() * 60 + now.getMinutes()
+    (
+      timeToMinutes(session.startTime) + 15 <= getCafeMinutes(now) ||
+      timeToMinutes(session.endTime) <= getCafeMinutes(now)
+    )
   ) {
-    return { valid: false, error: 'Choose a start time that has not passed.' };
+    return { valid: false, error: 'The 15-minute grace period for this session has passed.' };
   }
 
   const computedSlots = getComputedSlotsForStation(store, session.stationId, session.date, now);

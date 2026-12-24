@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RotateCcw, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { useAppContext } from '../../context/StoreContext';
-import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { StatusBanner, StatusNotice } from '../../components/admin/StatusBanner';
-import { updateSettings } from '../../services/catalogService';
-import { resetStoreToSeed } from '../../services/storageService';
-import { changeAdminPassword } from '../../services/adminAuthService';
+import { changeAdminPassword } from '../../services/api';
+import { getAdminSessionToken } from '../../services/storageService';
 import { getDefaultPricePerHour } from '../../utils/priceCalculator';
 
 interface SettingsErrors {
@@ -17,7 +15,7 @@ interface SettingsErrors {
 }
 
 export const AdminSettingsPage: React.FC = () => {
-  const { store, logoutAdmin, navigate } = useAppContext();
+  const { store, logoutAdmin, navigate, runAdminAction } = useAppContext();
 
   const [businessName, setBusinessName] = useState(store.settings.businessName);
   const [supportContact, setSupportContact] = useState(store.settings.supportContact);
@@ -35,12 +33,12 @@ export const AdminSettingsPage: React.FC = () => {
 
   const [errors, setErrors] = useState<SettingsErrors>({});
   const [notice, setNotice] = useState<StatusNotice | null>(null);
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
 
   // Sync form when store updates externally or resets
   useEffect(() => {
@@ -110,7 +108,7 @@ export const AdminSettingsPage: React.FC = () => {
     showToast('Unsaved changes discarded.', 'info');
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextErrors: SettingsErrors = {};
 
@@ -134,46 +132,39 @@ export const AdminSettingsPage: React.FC = () => {
       return;
     }
 
-    const res = updateSettings({
-      businessName: businessName.trim(),
-      supportContact: supportContact.trim(),
-      shopAddress: shopAddress.trim(),
-      currencySymbol: currencySymbol.trim(),
-      defaultPricePer30Min: parsedPrice / 2,
-      defaultPricePerHour: parsedPrice,
-      operatingOpenTime: openTime,
-      operatingCloseTime: closeTime,
-      open24Hours,
-      disclaimerText: disclaimerText.trim(),
-      notificationsEnabled,
-      printerPreferences: {
-        ...store.settings.printerPreferences,
-        footerNote: footerNote.trim(),
-      },
-    });
-    if (!res.ok) {
-      showToast(res.error, 'error');
-      return;
+    setSettingsSaving(true);
+    try {
+      await runAdminAction('updateSettings', {
+        businessName: businessName.trim(),
+        supportContact: supportContact.trim(),
+        shopAddress: shopAddress.trim(),
+        currencySymbol: currencySymbol.trim(),
+        defaultPricePer30Min: parsedPrice / 2,
+        defaultPricePerHour: parsedPrice,
+        operatingOpenTime: openTime,
+        operatingCloseTime: closeTime,
+        open24Hours,
+        disclaimerText: disclaimerText.trim(),
+        notificationsEnabled,
+        printerPreferences: {
+          ...store.settings.printerPreferences,
+          footerNote: footerNote.trim(),
+        },
+      });
+      setErrors({});
+      showToast('All settings saved and synchronized with the Customer Website.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Settings could not be saved.', 'error');
+    } finally {
+      setSettingsSaving(false);
     }
-    setErrors({});
-    showToast('All settings saved and synchronized with the Customer Website.');
-  };
-
-  const handleConfirmReset = () => {
-    const result = resetStoreToSeed();
-    if (!result.ok) {
-      showToast(result.error, 'error');
-      return;
-    }
-    setShowResetConfirm(false);
-    showToast('All demo data has been restored to the original MM Gaming Cafe defaults.');
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordError('');
-    if (newPassword.length < 8) {
-      setPasswordError('New password must be at least 8 characters.');
+    if (newPassword.length < 12) {
+      setPasswordError('New password must be at least 12 characters.');
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -186,14 +177,17 @@ export const AdminSettingsPage: React.FC = () => {
     }
 
     setPasswordSaving(true);
-    const result = await changeAdminPassword(currentPassword, newPassword);
-    setPasswordSaving(false);
-    if (!result.ok) {
-      setPasswordError(result.error);
-      return;
+    try {
+      await changeAdminPassword(currentPassword, newPassword, getAdminSessionToken());
+      await logoutAdmin(false);
+      navigate('/admin/login?passwordChanged=1');
+    } catch (error) {
+      setPasswordError(
+        error instanceof Error ? error.message : 'Could not change the admin password.'
+      );
+    } finally {
+      setPasswordSaving(false);
     }
-    logoutAdmin();
-    navigate('/admin/login?passwordChanged=1');
   };
 
   return (
@@ -253,6 +247,7 @@ export const AdminSettingsPage: React.FC = () => {
               <input
                 id="set-contact"
                 type="text"
+                maxLength={200}
                 placeholder="e.g., +91 98765 43210"
                 value={supportContact}
                 onChange={(e) => setSupportContact(e.target.value)}
@@ -270,6 +265,7 @@ export const AdminSettingsPage: React.FC = () => {
               <input
                 id="set-address"
                 type="text"
+                maxLength={500}
                 placeholder="Street address shown on printed receipts"
                 value={shopAddress}
                 onChange={(e) => setShopAddress(e.target.value)}
@@ -433,6 +429,7 @@ export const AdminSettingsPage: React.FC = () => {
             <textarea
               id="set-disclaimer"
               rows={3}
+              maxLength={2000}
               value={disclaimerText}
               onChange={(e) => setDisclaimerText(e.target.value)}
               className="input-vice w-full rounded-md px-3 py-2.5 text-sm"
@@ -449,6 +446,7 @@ export const AdminSettingsPage: React.FC = () => {
             <input
               id="set-footer-note"
               type="text"
+              maxLength={300}
               placeholder="e.g., Thank you for gaming at MM Gaming Cafe!"
               value={footerNote}
               onChange={(e) => setFooterNote(e.target.value)}
@@ -491,73 +489,40 @@ export const AdminSettingsPage: React.FC = () => {
             )}
             <button
               type="submit"
+              disabled={settingsSaving}
               className="btn-vice-primary inline-flex items-center gap-2 rounded-md px-6 py-2.5 text-sm font-bold"
             >
               <Save className="h-4 w-4" aria-hidden="true" />
-              <span>Save Settings</span>
+              <span>{settingsSaving ? 'Saving…' : 'Save Settings'}</span>
             </button>
           </div>
         </div>
-
-        {/* Danger Zone: Reset Demo Data (Safe Confirmation Dialog) */}
-        <section className="rounded-xl border border-rose-500/30 bg-rose-950/15 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display text-base font-bold uppercase tracking-wide text-rose-200">
-              Reset Demo Data
-            </h2>
-            <p className="text-xs text-[#cbbcd9] mt-0.5">
-              Restores default games, original posters, sample bookings, and settings.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowResetConfirm(true)}
-            className="btn-vice-danger inline-flex items-center justify-center gap-1.5 rounded-md px-4 py-2 text-xs font-semibold shrink-0 whitespace-nowrap"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Reset Demo Data</span>
-          </button>
-        </section>
       </form>
 
       <form onSubmit={handleChangePassword} noValidate className="admin-surface mt-6 max-w-4xl space-y-4 rounded-xl p-5 sm:p-6">
         <div>
           <h2 className="font-display text-lg font-bold uppercase tracking-wide text-white">Change password</h2>
-          <p className="mt-1 text-sm text-[#cbbcd9]">Choose a new password for this browser’s admin login.</p>
+          <p className="mt-1 text-sm text-[#cbbcd9]">Choose a password with at least 12 characters. It is stored as a hash on the backend.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor="admin-current-password" className="mb-1.5 block text-sm font-semibold text-[#d9cce8]">Current password</label>
-            <input id="admin-current-password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="input-vice w-full rounded-md px-3 py-2.5 text-sm" />
+            <input id="admin-current-password" type="password" autoComplete="current-password" maxLength={256} required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="input-vice w-full rounded-md px-3 py-2.5 text-sm" />
           </div>
           <div>
             <label htmlFor="admin-new-password" className="mb-1.5 block text-sm font-semibold text-[#d9cce8]">New password</label>
-            <input id="admin-new-password" type="password" autoComplete="new-password" minLength={8} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="input-vice w-full rounded-md px-3 py-2.5 text-sm" />
+            <input id="admin-new-password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="input-vice w-full rounded-md px-3 py-2.5 text-sm" />
           </div>
           <div>
             <label htmlFor="admin-confirm-password" className="mb-1.5 block text-sm font-semibold text-[#d9cce8]">Confirm new password</label>
-            <input id="admin-confirm-password" type="password" autoComplete="new-password" minLength={8} required value={confirmNewPassword} onChange={(e) => setConfirmNewPassword(e.target.value)} className="input-vice w-full rounded-md px-3 py-2.5 text-sm" />
+            <input id="admin-confirm-password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={confirmNewPassword} onChange={(e) => setConfirmNewPassword(e.target.value)} className="input-vice w-full rounded-md px-3 py-2.5 text-sm" />
           </div>
         </div>
         {passwordError && <p role="alert" className="text-sm font-medium text-rose-300">{passwordError}</p>}
-        <p className="text-sm text-[#cbbcd9]">This password is stored in this browser only.</p>
         <button type="submit" disabled={passwordSaving} className="btn-vice-primary rounded-md px-5 py-2.5 text-sm font-bold disabled:opacity-60">
           {passwordSaving ? 'Saving password…' : 'Change password'}
         </button>
       </form>
-
-      {/* Safe Confirmation Dialog before Resetting Data */}
-      <ConfirmDialog
-        open={showResetConfirm}
-        title="Reset All Data to Defaults?"
-        description="This will restore all games, posters, time slots, bookings, and settings back to the original MM Gaming Cafe demo data."
-        detail="Any custom posters you uploaded or bookings you created will be cleared."
-        confirmLabel="Yes, Reset Everything"
-        cancelLabel="Cancel"
-        tone="danger"
-        onConfirm={handleConfirmReset}
-        onCancel={() => setShowResetConfirm(false)}
-      />
     </AdminLayout>
   );
 };

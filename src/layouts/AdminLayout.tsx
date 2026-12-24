@@ -74,9 +74,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     navigate(path);
   };
 
-  const handleLogout = () => {
-    logoutAdmin();
-    navigate('/admin/login');
+  const handleLogout = async () => {
+    try {
+      await logoutAdmin();
+      navigate('/admin/login');
+    } catch {
+      navigate('/admin/login?logoutWarning=1');
+    }
   };
 
   return (
@@ -146,7 +150,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             <ExternalLink size={16} aria-hidden="true" />
             View customer website
           </Button>
-          <Button variant="ghost" fullWidth onClick={handleLogout}>
+          <Button variant="ghost" fullWidth           onClick={() => void handleLogout()}>
             <LogOut size={16} aria-hidden="true" />
             Sign out
           </Button>

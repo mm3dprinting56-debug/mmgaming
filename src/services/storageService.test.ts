@@ -1,9 +1,12 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSeedData, STORE_VERSION } from '../data/seedData';
-import { GameCentreStore } from '../types/models';
-import { updateSettings } from './catalogService';
-import { loadStore, STORE_STORAGE_KEY, updateStore } from './storageService';
+import {
+  ADMIN_SESSION_TOKEN_STORAGE_KEY,
+  clearAdminSessionToken,
+  clearLegacyClientState,
+  getAdminSessionToken,
+  setAdminSessionToken,
+} from './storageService';
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 const storage = new Map<string, string>();
@@ -15,87 +18,43 @@ function installMockWindow(): void {
       localStorage: {
         getItem: (key: string) => storage.get(key) ?? null,
         setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
       },
+      dispatchEvent: () => true,
     },
   });
 }
-
-installMockWindow();
 
 afterEach(() => {
   storage.clear();
 });
 
-describe('store version migration', () => {
-  it('migrates hourly pricing without replacing existing games, bookings, or poster edits', () => {
+describe('admin session storage', () => {
+  it('stores only a backend-issued token and validates its size', () => {
     installMockWindow();
-    const legacy = createSeedData(new Date('2026-12-08T10:00:00')) as GameCentreStore;
-    const jcb = legacy.games.find((game) => game.id === 'jcb-sand-game')!;
-    const regularGame = legacy.games.find((game) => game.id === 'gta-6')!;
-    const editedPoster = { ...legacy.posters[0], title: 'Admin poster edit' };
-    const preservedBooking = structuredClone(legacy.bookings[0]);
+    const token = 'backend-issued-session-token-0123456789';
 
-    legacy.version = STORE_VERSION - 1;
-    legacy.settings.defaultPricePerHour = undefined;
-    legacy.settings.minBookingDurationMinutes = 30;
-    jcb.comingSoon = undefined;
-    jcb.status = 'Available';
-    jcb.pricePerHour = undefined;
-    regularGame.pricePerHour = undefined;
-    regularGame.comingSoon = false;
-    regularGame.name = 'Admin game edit';
-    legacy.posters = [editedPoster];
-    storage.set(STORE_STORAGE_KEY, JSON.stringify(legacy));
+    setAdminSessionToken(token);
 
-    const migrated = loadStore();
+    assert.equal(getAdminSessionToken(), token);
+    assert.deepEqual([...storage.keys()], [ADMIN_SESSION_TOKEN_STORAGE_KEY]);
+    assert.throws(() => setAdminSessionToken('short'), /session token is invalid/i);
 
-    assert.equal(migrated.version, STORE_VERSION);
-    assert.equal(migrated.games.find((game) => game.id === jcb.id)?.comingSoon, true);
-    assert.equal(migrated.games.find((game) => game.id === regularGame.id)?.comingSoon, false);
-    assert.equal(migrated.games.find((game) => game.id === regularGame.id)?.name, 'Admin game edit');
-    assert.equal(migrated.games.find((game) => game.id === regularGame.id)?.pricePerHour, 300);
-    assert.equal(migrated.settings.defaultPricePerHour, 300);
-    assert.equal(migrated.settings.minBookingDurationMinutes, 60);
-    assert.deepEqual(migrated.bookings[0], preservedBooking);
-    assert.deepEqual(migrated.posters, [editedPoster]);
+    clearAdminSessionToken();
+    assert.equal(getAdminSessionToken(), '');
+    assert.equal(storage.size, 0);
   });
 
-  it('reports a persistence failure instead of returning the unchanged store as success', () => {
+  it('removes legacy browser store and credential data without clearing the session token', () => {
     installMockWindow();
-    const seed = createSeedData(new Date('2026-12-08T10:00:00'));
-    storage.set(STORE_STORAGE_KEY, JSON.stringify(seed));
-    const originalSetItem = globalThis.window.localStorage.setItem;
-    globalThis.window.localStorage.setItem = () => {
-      throw new DOMException('Storage quota exceeded.', 'QuotaExceededError');
-    };
+    storage.set('vi_game_centre_store_v1', '{"bookings":[]}');
+    storage.set('vi_game_centre_admin_auth_v1', 'true');
+    storage.set('vi_game_centre_admin_credentials_v1', '{"hash":"old"}');
+    storage.set(ADMIN_SESSION_TOKEN_STORAGE_KEY, 'backend-issued-session-token-0123456789');
 
-    try {
-      const result = updateStore((current) => ({
-        ...current,
-        settings: { ...current.settings, businessName: 'Updated Cafe' },
-      }));
+    clearLegacyClientState();
 
-      assert.equal(result.ok, false);
-      if (!result.ok) {
-        assert.match(result.error, /quota exceeded/i);
-      }
-    } finally {
-      globalThis.window.localStorage.setItem = originalSetItem;
-    }
-  });
-
-  it('validates partial operating-hour updates against the current saved hours', () => {
-    installMockWindow();
-    const seed = createSeedData(new Date('2026-12-08T10:00:00'));
-    storage.set(STORE_STORAGE_KEY, JSON.stringify(seed));
-
-    const result = updateSettings({ open24Hours: false, operatingCloseTime: '08:00' });
-
-    assert.equal(result.ok, false);
-    if (!result.ok) {
-      assert.match(result.error, /closing time must be later/i);
-    }
-    assert.equal(loadStore().settings.open24Hours, true);
+    assert.deepEqual([...storage.keys()], [ADMIN_SESSION_TOKEN_STORAGE_KEY]);
   });
 });
 

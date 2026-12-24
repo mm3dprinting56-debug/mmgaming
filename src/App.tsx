@@ -14,13 +14,45 @@ import { AdminReportsPage } from './pages/admin/AdminReportsPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { AdminPrintingPage } from './pages/admin/AdminPrintingPage';
 import { AdminCustomersPage } from './pages/admin/AdminCustomersPage';
+import { LoadingScreen } from './components/common/LoadingScreen';
 
 const AppRouter: React.FC = () => {
-  const { pathname, adminLoggedIn } = useAppContext();
+  const {
+    pathname,
+    adminLoggedIn,
+    adminDataStatus,
+    adminDataError,
+    refreshAdminData,
+    publicDataStatus,
+    publicDataError,
+    publicData,
+    refreshPublicData,
+  } = useAppContext();
 
   // Normalize trailing slash (except root "/")
   const normalizedPath =
     pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+
+  if (!normalizedPath.startsWith('/admin') && !publicData && publicDataStatus === 'loading') {
+    return <LoadingScreen label="Loading MM Gaming Cafe availability…" />;
+  }
+
+  if (!normalizedPath.startsWith('/admin') && !publicData && publicDataStatus === 'error') {
+    return (
+      <main className="flex min-h-svh flex-col items-center justify-center gap-4 px-6 text-center">
+        <p className="max-w-lg text-base text-[var(--mm-text)]" role="alert">
+          {publicDataError || 'Could not load cafe data. Please try again.'}
+        </p>
+        <button
+          type="button"
+          className="mm-btn mm-btn-primary"
+          onClick={() => void refreshPublicData().catch(() => {})}
+        >
+          Retry
+        </button>
+      </main>
+    );
+  }
 
   // Customer routes
   if (normalizedPath === '/' || normalizedPath === '') {
@@ -45,6 +77,25 @@ const AppRouter: React.FC = () => {
   if (normalizedPath === '/admin' || normalizedPath.startsWith('/admin/')) {
     if (!adminLoggedIn) {
       return <AdminLoginPage />;
+    }
+    if (adminDataStatus === 'loading' || adminDataStatus === 'idle') {
+      return <LoadingScreen label="Loading secure admin data…" />;
+    }
+    if (adminDataStatus === 'error') {
+      return (
+        <main className="flex min-h-svh flex-col items-center justify-center gap-4 px-6 text-center">
+          <p className="max-w-lg text-base text-[var(--mm-text)]" role="alert">
+            {adminDataError || 'Could not load secure admin data. Please try again.'}
+          </p>
+          <button
+            type="button"
+            className="mm-btn mm-btn-primary"
+            onClick={() => void refreshAdminData().catch(() => {})}
+          >
+            Retry
+          </button>
+        </main>
+      );
     }
 
     switch (normalizedPath) {

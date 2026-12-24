@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
+  CalendarPlus,
   CheckCircle2,
   Eye,
   Printer,
@@ -14,14 +15,30 @@ import { useAppContext } from '../../context/StoreContext';
 import { ReceiptSheet } from '../../components/booking/ReceiptSheet';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { StatusBanner, StatusNotice } from '../../components/admin/StatusBanner';
-import { Booking, BookingStatus, StationId } from '../../types/models';
-import { updateBookingStatus } from '../../services/catalogService';
-import { formatReadableDate, formatTimeRange12Hour } from '../../utils/dateTime';
+import { Booking, BookingStatus, GameCentreStore, StationId } from '../../types/models';
+import {
+  AdminBookingRequest,
+  BookingCreationResult,
+  createAdminBooking,
+  getAdminBookings,
+  getPublicData,
+  PublicData,
+  updateAdminBookingStatus,
+} from '../../services/api';
+import { getAdminSessionToken } from '../../services/storageService';
+import { getComputedSlotsForStation } from '../../services/bookingEngine';
+import { generateClientRequestId } from '../../utils/bookingId';
+import { formatReadableDate, formatTimeRange12Hour, getCafeDateString } from '../../utils/dateTime';
 import { formatCurrency } from '../../utils/priceCalculator';
 
 export const AdminBookingsPage: React.FC = () => {
-  const { store } = useAppContext();
+  const { store, search, refreshAdminData } = useAppContext();
+  const token = getAdminSessionToken();
 
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [createBookingOpen, setCreateBookingOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | BookingStatus>('all');
   const [stationFilter, setStationFilter] = useState<'all' | StationId>('all');
@@ -30,21 +47,48 @@ export const AdminBookingsPage: React.FC = () => {
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [notice, setNotice] = useState<StatusNotice | null>(null);
 
+  const refreshBookings = useCallback(async () => {
+    if (!token) {
+      setBookings([]);
+      setApiError('Admin API session is not available. Sign in with backend admin access to manage bookings.');
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    setApiError(null);
+    try {
+      setBookings(await getAdminBookings(token));
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : 'Could not load admin bookings.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void refreshBookings();
+  }, [refreshBookings]);
+
+  useEffect(() => {
+    if (new URLSearchParams(search).get('create') === '1') setCreateBookingOpen(true);
+  }, [search]);
+
   const counts = useMemo(() => {
     let confirmed = 0;
     let completed = 0;
     let cancelled = 0;
-    for (const b of store.bookings) {
+    for (const b of bookings) {
       if (b.status === 'Confirmed') confirmed += 1;
       else if (b.status === 'Completed') completed += 1;
       else cancelled += 1;
     }
-    return { all: store.bookings.length, confirmed, completed, cancelled };
-  }, [store.bookings]);
+    return { all: bookings.length, confirmed, completed, cancelled };
+  }, [bookings]);
 
   const filteredBookings = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return store.bookings.filter((b) => {
+    return bookings.filter((b) => {
       if (statusFilter !== 'all' && b.status !== statusFilter) return false;
       if (
         stationFilter !== 'all' &&
@@ -63,7 +107,7 @@ export const AdminBookingsPage: React.FC = () => {
         b.sessions.some((s) => s.gameName.toLowerCase().includes(q))
       );
     });
-  }, [store.bookings, query, statusFilter, stationFilter, dateFilter]);
+  }, [bookings, query, statusFilter, stationFilter, dateFilter]);
 
   const hasActiveFilters =
     query.trim() !== '' || statusFilter !== 'all' || stationFilter !== 'all' || dateFilter !== '';
@@ -75,33 +119,83 @@ export const AdminBookingsPage: React.FC = () => {
     }, 4000);
   };
 
-  const handleCompleteBooking = (booking: Booking) => {
-    const result = updateBookingStatus(booking.id, 'Completed');
-    if (!result.ok) {
-      showNotice(result.error, 'error');
-      return;
+  const handleCompleteBooking = async (booking: Booking) => {
+    try {
+      const updated = await updateAdminBookingStatus(booking.id, 'Completed', token);
+      setBookings((current) => current.map((item) => item.id === updated.id ? updated : item));
+      showNotice(`Booking ${booking.id} marked as Completed.`);
+      void refreshAdminData().catch((error: unknown) => {
+        setApiError(error instanceof Error ? error.message : 'Booking changed, but admin data refresh failed.');
+      });
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not complete the booking.', 'error');
     }
-    showNotice(`Booking ${booking.id} marked as Completed.`);
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = async () => {
     if (!cancelTarget) return;
-    const result = updateBookingStatus(cancelTarget.id, 'Cancelled');
-    if (!result.ok) {
-      showNotice(result.error, 'error');
-      return;
+    try {
+      const updated = await updateAdminBookingStatus(cancelTarget.id, 'Cancelled', token);
+      setBookings((current) => current.map((item) => item.id === updated.id ? updated : item));
+      showNotice(`Booking ${cancelTarget.id} cancelled and all reserved time slots reopened.`);
+      setCancelTarget(null);
+      void refreshAdminData().catch((error: unknown) => {
+        setApiError(error instanceof Error ? error.message : 'Booking changed, but admin data refresh failed.');
+      });
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not cancel the booking.', 'error');
     }
-    showNotice(`Booking ${cancelTarget.id} cancelled and all reserved time slots reopened.`);
-    setCancelTarget(null);
   };
 
   return (
     <AdminLayout
       title="Booking Management"
       subtitle="Search bookings, filter by screen or date, update status, and print customer receipts"
+      headerAction={
+        <button
+          type="button"
+          onClick={() => setCreateBookingOpen(true)}
+          className="btn-vice-primary inline-flex items-center gap-1.5 rounded-md px-4 py-2 text-xs font-bold whitespace-nowrap"
+        >
+          <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+          <span>Book Slot</span>
+        </button>
+      }
     >
       <div className="space-y-5">
         <StatusBanner notice={notice} onDismiss={() => setNotice(null)} className="no-print" />
+        {apiError && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-400/30 bg-red-950/30 px-4 py-3 text-sm text-red-200" role="alert">
+            <span>{apiError}</span>
+            <button type="button" onClick={() => void refreshBookings()} disabled={isLoading} className="rounded-md border border-red-300/30 px-3 py-1.5 font-semibold hover:bg-red-400/10 disabled:opacity-50">
+              Retry
+            </button>
+          </div>
+        )}
+        {createBookingOpen && (
+          <AdminWalkInBookingForm
+            token={token}
+            localStore={store}
+            onCancel={() => setCreateBookingOpen(false)}
+            onCreated={(result) => {
+              const booking = result.booking;
+              setBookings((current) => [booking, ...current.filter((item) => item.id !== booking.id)]);
+              setCreateBookingOpen(false);
+              showNotice(
+                `Walk-in booking ${booking.id} created.${
+                  result.receiptEmailStatus === 'Failed'
+                    ? ' The receipt email could not be sent.'
+                    : result.receiptEmailStatus === 'Sent'
+                      ? ' The receipt email was sent.'
+                      : ''
+                }`
+              );
+              void refreshAdminData().catch((error: unknown) => {
+                setApiError(error instanceof Error ? error.message : 'Booking created, but admin data refresh failed.');
+              });
+            }}
+          />
+        )}
 
         {/* Status Quick Tabs + Search / Screen / Date Filters */}
         <section className="no-print admin-surface rounded-xl p-4 space-y-3.5">
@@ -211,7 +305,7 @@ export const AdminBookingsPage: React.FC = () => {
                 {filteredBookings.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-10 text-center text-[#cbbcd9]">
-                      No bookings match the selected filters.
+                      {isLoading ? 'Loading bookings...' : 'No bookings match the selected filters.'}
                     </td>
                   </tr>
                 ) : (
@@ -296,7 +390,7 @@ export const AdminBookingsPage: React.FC = () => {
         <div className="no-print md:hidden space-y-3">
           {filteredBookings.length === 0 ? (
             <div className="admin-surface rounded-xl p-8 text-center text-sm text-[#cbbcd9]">
-              No bookings match the selected filters.
+              {isLoading ? 'Loading bookings...' : 'No bookings match the selected filters.'}
             </div>
           ) : (
             filteredBookings.map((booking) => (
@@ -435,5 +529,304 @@ export const AdminBookingsPage: React.FC = () => {
         )}
       </div>
     </AdminLayout>
+  );
+};
+
+interface AdminWalkInBookingFormProps {
+  token: string;
+  localStore: GameCentreStore;
+  onCancel: () => void;
+  onCreated: (result: BookingCreationResult) => void;
+}
+
+const AdminWalkInBookingForm: React.FC<AdminWalkInBookingFormProps> = ({
+  token,
+  localStore,
+  onCancel,
+  onCreated,
+}) => {
+  const [publicData, setPublicData] = useState<PublicData | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [customerName, setCustomerName] = useState('');
+  const [customerMobile, setCustomerMobile] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [date, setDate] = useState(getCafeDateString());
+  const [stationId, setStationId] = useState<StationId>('ps5');
+  const [gameId, setGameId] = useState('');
+  const [startTime, setStartTime] = useState('');
+  const [sessions, setSessions] = useState<AdminBookingRequest['sessions']>([]);
+  const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogError(null);
+    try {
+      setPublicData(await getPublicData());
+    } catch (error) {
+      setCatalogError(error instanceof Error ? error.message : 'Could not load available games and slots.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const stations = useMemo(
+    () => publicData?.stations.filter((station) => station.enabled) ?? [],
+    [publicData]
+  );
+  const games = useMemo(
+    () =>
+      publicData?.games.filter(
+        (game) =>
+          game.stationId === stationId &&
+          game.enabled &&
+          game.status !== 'Hidden' &&
+          game.status !== 'Coming soon' &&
+          !game.comingSoon
+      ) ?? [],
+    [publicData, stationId]
+  );
+  const availabilityStore = useMemo<GameCentreStore | null>(() => {
+    if (!publicData) return null;
+    return {
+      ...localStore,
+      stations: publicData.stations,
+      games: publicData.games,
+      posters: publicData.posters,
+      slotOverrides: publicData.slotOverrides,
+      scheduleExtensions: publicData.scheduleExtensions,
+      bookings: [],
+      publicBookedRanges: publicData.bookedRanges,
+      settings: { ...localStore.settings, ...publicData.settings },
+    };
+  }, [localStore, publicData]);
+  const serverNow = useMemo(
+    () => (publicData ? new Date(publicData.serverTime) : new Date()),
+    [publicData]
+  );
+  const computedSlots = useMemo(
+    () =>
+      availabilityStore
+        ? getComputedSlotsForStation(availabilityStore, stationId, date, serverNow)
+        : [],
+    [availabilityStore, stationId, date, serverNow]
+  );
+  const availableSlots = useMemo(
+    () =>
+      computedSlots.filter(
+        (slot) =>
+          slot.status === 'available' &&
+          !sessions.some(
+            (session) =>
+              session.stationId === stationId &&
+              session.date === date &&
+              session.startTime < slot.endTime &&
+              slot.startTime < session.endTime
+          )
+      ),
+    [computedSlots, date, sessions, stationId]
+  );
+
+  useEffect(() => {
+    if (stations.length > 0 && !stations.some((station) => station.id === stationId)) {
+      setStationId(stations[0].id);
+    }
+  }, [stationId, stations]);
+
+  useEffect(() => {
+    if (!games.some((game) => game.id === gameId)) setGameId(games[0]?.id || '');
+  }, [gameId, games]);
+
+  useEffect(() => {
+    if (!availableSlots.some((slot) => slot.startTime === startTime)) {
+      setStartTime(availableSlots[0]?.startTime || '');
+    }
+  }, [availableSlots, startTime]);
+
+  const selectedSlot = availableSlots.find((slot) => slot.startTime === startTime);
+
+  const handleAddSession = () => {
+    if (!selectedSlot || !gameId) return;
+    setSessions((current) => [
+      ...current,
+      {
+        stationId,
+        gameId,
+        date,
+        startTime: selectedSlot.startTime,
+        endTime: selectedSlot.endTime,
+      },
+    ]);
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token) {
+      setFormError('Admin API session is missing. Sign in with backend admin access before creating bookings.');
+      return;
+    }
+    if (sessions.length === 0) {
+      setFormError('Add at least one available hour before creating the booking.');
+      return;
+    }
+    if (!disclaimerAccepted) {
+      setFormError('Confirm that the customer accepted the booking disclaimer.');
+      return;
+    }
+
+    setFormError(null);
+    setIsSubmitting(true);
+    try {
+      const result = await createAdminBooking(
+        {
+          clientRequestId: generateClientRequestId(),
+          customer: {
+            name: customerName.trim(),
+            mobile: customerMobile.trim(),
+            email: customerEmail.trim(),
+          },
+          sessions,
+          disclaimerAccepted: true,
+        },
+        token
+      );
+      onCreated(result);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not create the booking.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-walkin-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !isSubmitting) onCancel();
+      }}
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="admin-surface my-6 w-full max-w-2xl space-y-5 rounded-xl p-5"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 id="admin-walkin-title" className="font-display text-lg font-bold text-white">
+              Create Walk-in Booking
+            </h2>
+            <p className="mt-1 text-sm text-[#cbbcd9]">
+              Choose available one-hour slots. The server verifies availability and calculates the final price.
+            </p>
+          </div>
+          <button type="button" onClick={onCancel} disabled={isSubmitting} aria-label="Close form" className="btn-vice-ghost rounded-md p-1.5">
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {!token && (
+          <p className="rounded-lg border border-amber-400/30 bg-amber-950/30 px-3 py-2 text-sm text-amber-100" role="alert">
+            Backend admin access is not available in this session. Admin login-token issuance is part of Phase 6.
+          </p>
+        )}
+        {catalogError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-400/30 bg-red-950/30 px-3 py-2 text-sm text-red-200" role="alert">
+            <span>{catalogError}</span>
+            <button type="button" onClick={() => void loadCatalog()} className="rounded-md border border-red-300/30 px-3 py-1.5 font-semibold hover:bg-red-400/10">
+              Retry availability
+            </button>
+          </div>
+        )}
+        {!publicData && !catalogError && <p className="text-sm text-[#cbbcd9]" role="status">Loading available games and slots...</p>}
+        {formError && (
+          <p className="rounded-lg border border-red-400/30 bg-red-950/30 px-3 py-2 text-sm text-red-200" role="alert">
+            {formError}
+          </p>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-xs font-semibold text-[#d8cce5]">
+            Customer name
+            <input required maxLength={100} value={customerName} onChange={(event) => setCustomerName(event.target.value)} className="input-vice w-full rounded-md px-3 py-2 text-sm" />
+          </label>
+          <label className="space-y-1 text-xs font-semibold text-[#d8cce5]">
+            Mobile number
+            <input required type="tel" maxLength={20} pattern="(?=.*[0-9])(?:[0-9]|\+| |\(|\)|-){8,20}" value={customerMobile} onChange={(event) => setCustomerMobile(event.target.value)} className="input-vice w-full rounded-md px-3 py-2 text-sm" />
+          </label>
+          <label className="space-y-1 text-xs font-semibold text-[#d8cce5] sm:col-span-2">
+            Email (optional)
+            <input type="email" maxLength={254} value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} className="input-vice w-full rounded-md px-3 py-2 text-sm" />
+          </label>
+        </div>
+
+        <section className="space-y-3 rounded-lg border border-white/10 p-3">
+          <h3 className="text-sm font-bold text-white">Available slot</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs font-semibold text-[#d8cce5]">
+              Date
+              <input required type="date" min={getCafeDateString(serverNow)} value={date} onChange={(event) => setDate(event.target.value)} className="input-vice w-full rounded-md px-3 py-2 text-sm" />
+            </label>
+            <label className="space-y-1 text-xs font-semibold text-[#d8cce5]">
+              Screen
+              <select required value={stationId} onChange={(event) => setStationId(event.target.value as StationId)} className="input-vice w-full rounded-md px-3 py-2 text-sm">
+                {stations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-semibold text-[#d8cce5]">
+              Game
+              <select required value={gameId} onChange={(event) => setGameId(event.target.value)} className="input-vice w-full rounded-md px-3 py-2 text-sm">
+                {games.map((game) => <option key={game.id} value={game.id}>{game.name}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-semibold text-[#d8cce5]">
+              Available hour
+              <select required value={startTime} onChange={(event) => setStartTime(event.target.value)} className="input-vice w-full rounded-md px-3 py-2 text-sm">
+                {availableSlots.map((slot) => <option key={slot.startTime} value={slot.startTime}>{formatTimeRange12Hour(slot.startTime, slot.endTime)}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-[#b8a7ca]">
+              {availableSlots.length} available hour{availableSlots.length === 1 ? '' : 's'}
+            </span>
+            <button type="button" disabled={!selectedSlot || !gameId} onClick={handleAddSession} className="btn-vice-secondary rounded-md px-3 py-2 text-xs font-semibold disabled:opacity-50">
+              Add hour
+            </button>
+          </div>
+          {sessions.length > 0 && (
+            <ul className="space-y-2 border-t border-white/10 pt-3">
+              {sessions.map((session, index) => {
+                const stationName = publicData?.stations.find((station) => station.id === session.stationId)?.name || session.stationId;
+                const gameName = publicData?.games.find((game) => game.id === session.gameId)?.name || session.gameId;
+                return (
+                  <li key={`${session.stationId}-${session.date}-${session.startTime}`} className="flex items-center justify-between gap-3 text-xs text-[#e2d6f0]">
+                    <span>{stationName} · {gameName} · {formatReadableDate(session.date)} · {formatTimeRange12Hour(session.startTime, session.endTime)}</span>
+                    <button type="button" onClick={() => setSessions((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="text-red-300 hover:text-red-200">
+                      Remove
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <label className="flex items-start gap-2 text-sm text-[#e2d6f0]">
+          <input type="checkbox" checked={disclaimerAccepted} onChange={(event) => setDisclaimerAccepted(event.target.checked)} className="mt-1 accent-pink-500" />
+          <span>Customer has accepted the booking disclaimer.</span>
+        </label>
+
+        <div className="flex justify-end gap-2 border-t border-white/10 pt-4">
+          <button type="button" onClick={onCancel} disabled={isSubmitting} className="btn-vice-ghost rounded-md px-3 py-2 text-sm font-semibold">Close</button>
+          <button type="submit" disabled={isSubmitting || !token || !publicData} className="btn-vice-primary rounded-md px-4 py-2 text-sm font-bold disabled:opacity-50">
+            {isSubmitting ? 'Creating...' : 'Create Booking'}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 };

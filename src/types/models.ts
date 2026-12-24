@@ -118,7 +118,7 @@ export interface BookingHistoryEvent {
 }
 
 export interface Booking {
-  id: string; // Unique Booking ID e.g. GC-20261208-1042
+  id: string; // Unique six-character booking reference, e.g. GC0421
   customer: CustomerDetails;
   createdAt: string; // ISO string
   status: BookingStatus;
@@ -160,6 +160,14 @@ export interface GameCentreStore {
   scheduleExtensions: StationScheduleExtension[];
   bookings: Booking[];
   settings: AppSettings;
+  publicBookedRanges?: PublicBookedRange[];
+}
+
+export interface PublicBookedRange {
+  stationId: StationId;
+  date: string;
+  startTime: string;
+  endTime: string;
 }
 
 export interface DailyReportSummary {

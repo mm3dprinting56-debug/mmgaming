@@ -15,10 +15,11 @@ interface ConfirmationPageProps {
 const EASE = [0.16, 1, 0.3, 1] as const;
 
 export const ConfirmationPage: React.FC<ConfirmationPageProps> = ({ bookingId }) => {
-  const { store, navigate } = useAppContext();
+  const { store, search, navigate, bookingConfirmation } = useAppContext();
   const [copied, setCopied] = useState(false);
 
-  const booking = store.bookings.find((b) => b.id === bookingId);
+  const booking = bookingConfirmation?.id === bookingId ? bookingConfirmation : undefined;
+  const receiptEmailStatus = new URLSearchParams(search).get('receiptEmail');
   const symbol = store.settings.currencySymbol;
 
   const handleCopyId = async () => {
@@ -124,6 +125,16 @@ export const ConfirmationPage: React.FC<ConfirmationPageProps> = ({ bookingId })
                 <dd className={isConfirmed ? 'font-semibold text-emerald-800' : 'font-semibold text-[var(--mm-text-dim)]'}>{booking.status}</dd>
               </div>
             </dl>
+            {receiptEmailStatus === 'Sent' && (
+              <p role="status" className="mx-auto mt-5 max-w-md rounded-lg border border-emerald-700/25 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
+                Your themed receipt was sent to the email address used for this booking.
+              </p>
+            )}
+            {receiptEmailStatus === 'Failed' && (
+              <p role="alert" className="mx-auto mt-5 max-w-md rounded-lg border border-amber-700/30 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">
+                Your booking is confirmed, but the receipt email could not be sent. You can print the receipt below.
+              </p>
+            )}
           </motion.div>
 
           <motion.ul

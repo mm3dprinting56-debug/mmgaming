@@ -104,9 +104,18 @@
   letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
   transition: transform 200ms var(--mm-ease), background-color 200ms, border-color 200ms, box-shadow 200ms;
 }
+.mm-btn.mm-back-desktop { display: none !important; }
 .mm-btn:active { transform: translateY(1px) scale(0.985); }
 .mm-btn-primary { background: var(--mm-brand-accent); color: #fff; box-shadow: var(--mm-button-shadow); }
 .mm-btn-primary:hover { background: var(--mm-button-hover); box-shadow: var(--mm-button-shadow-hover); }
+.mm-btn-primary:disabled,
+.mm-btn-primary:disabled:hover {
+  background: #5f564d !important;
+  box-shadow: none !important;
+  color: #fff !important;
+  cursor: not-allowed;
+  opacity: 1 !important;
+}
 .mm-btn-ghost { border: 1px solid var(--mm-line); color: var(--mm-text); background: var(--mm-surface); box-shadow: var(--mm-button-shadow-ghost); }
 .mm-btn-ghost:hover { border-color: var(--mm-accent); background: var(--mm-surface-2); }
 .mm-btn-sm { min-height: 44px; padding: 0 1rem; font-size: 0.95rem; }
@@ -123,6 +132,16 @@
 
 /* Nav */
 .mm-header { color: var(--mm-text); }
+.mm-brand-wordmark {
+  flex: none;
+  color: currentColor;
+  font-family: var(--mm-display);
+  font-size: clamp(0.82rem, 1.2vw, 1.25rem);
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  line-height: 1;
+  white-space: nowrap;
+}
 .mm-nav-link { position: relative; min-height: 44px; padding: 0.5rem 0.1rem; font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; color: var(--mm-text-dim); transition: color 180ms; }
 .mm-nav-link:hover, .mm-nav-link[data-active='true'] { color: var(--mm-text); }
 .mm-header[data-solid='false'] { color: #fff; }
@@ -440,7 +459,7 @@
 
 @media print {
   .mm-shell { background: #fff !important; color: #111827 !important; }
-  .print-receipt-sheet { border-color: #d6d3d1 !important; background: #fff !important; color: #141A2E !important; box-shadow: none !important; }
+  .print-receipt-sheet { border-color: #b71c1c !important; background: #090909 !important; color: #f7e8c2 !important; box-shadow: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
 @media (max-width: 767px) {
@@ -460,9 +479,13 @@
 @media (min-width: 640px) {
   .mm-booking-page .mm-image-card { min-height: 250px; }
 }
+@media (min-width: 768px) {
+  .mm-btn.mm-back-desktop { display: inline-flex !important; }
+}
 @media (max-width: 359px) {
   .mm-header .mm-btn { padding-inline: 0.55rem; font-size: 0.86rem; }
   .mm-header button[aria-label$='home'] { max-width: calc(100vw - 186px); }
+  .mm-header .mm-brand-icon { display: none; }
   .mm-header button[aria-label$='home'] > div { gap: 0.35rem; }
   .mm-header button[aria-label$='home'] > div > div:last-child > span:first-child { font-size: 0.78rem; letter-spacing: 0.06em; }
 }

@@ -5,11 +5,11 @@ import { CustomerLayout } from '../../layouts/CustomerLayout';
 import { useAppContext } from '../../context/StoreContext';
 import { DraftSessionInput, StationId } from '../../types/models';
 import { getComputedSlotsForStation, validateSessionRequest } from '../../services/bookingEngine';
-import { createBooking } from '../../services/catalogService';
 import {
   formatReadableDate,
   formatTime12Hour,
   formatTimeRange12Hour,
+  getCafeDateString,
   getTodayDateString,
   isValidDateString,
   minutesToTime,
@@ -23,12 +23,20 @@ import {
   formatCurrency,
   getGamePricePerHour,
 } from '../../utils/priceCalculator';
-import { generateRecordId } from '../../utils/bookingId';
-import { CustomerValidationErrors, validateCheckoutForm } from '../../utils/validators';
+import { generateClientRequestId, generateRecordId } from '../../utils/bookingId';
+import {
+  createBookingHold,
+  releaseBookingHold,
+  requestBookingOtp,
+  verifyBookingOtpAndCreateBooking,
+} from '../../services/api';
+import type { BookingHoldResult, BookingOtpRequestResult } from '../../services/api';
+import { CustomerValidationErrors, validateCheckoutForm, validateGmailAddress } from '../../utils/validators';
 import { getPosterUrl, STATION_THEME } from '../../data/gameMedia';
 import { SessionCountdown } from '../../components/arena/SessionCountdown';
 import { SuccessPulse } from '../../components/arena/SuccessPulse';
 import { ClockTimePicker } from '../../components/booking/ClockTimePicker';
+import { HorseLoadingIndicator } from '../../components/common/HorseLoadingIndicator';
 import { isGameBookable, isGameComingSoon } from '../../utils/gameStatus';
 
 const STEPS = [
@@ -36,21 +44,35 @@ const STEPS = [
   { id: 2, label: 'Game' },
   { id: 3, label: 'Date & time' },
   { id: 4, label: 'Your details' },
-  { id: 5, label: 'Review' },
+  { id: 5, label: 'Confirm booking' },
 ];
 
-const SUCCESS_MS = 950;
+const toOtpSessions = (sessions: DraftSessionInput[]) =>
+  sessions.map(({ stationId, gameId, date: sessionDate, startTime, endTime }) => ({
+    stationId,
+    gameId,
+    date: sessionDate,
+    startTime,
+    endTime,
+  }));
 
 export const BookingPage: React.FC = () => {
-  const { store, search, navigate } = useAppContext();
+  const { store, search, refreshPublicData, getServerNow, navigate } = useAppContext();
   const reduced = useReducedMotion();
-  const [now, setNow] = useState(() => new Date());
-  const today = useMemo(() => getTodayDateString(now), [now]);
+  const [now, setNow] = useState(() => getServerNow());
+  const [holdClock, setHoldClock] = useState(Date.now());
+  const [holdClockOffsetMs, setHoldClockOffsetMs] = useState(0);
+  const bookingClientRequestId = useRef<string | null>(null);
+  const today = useMemo(() => getCafeDateString(now), [now]);
   const topRef = useRef<HTMLDivElement>(null);
   const detailsFormRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    const timer = window.setInterval(() => setNow(getServerNow()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [getServerNow]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setHoldClock(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -110,21 +132,57 @@ export const BookingPage: React.FC = () => {
 
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
   const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<CustomerValidationErrors>({});
   const [checkoutErrors, setCheckoutErrors] = useState<string[]>([]);
-  const [conflictingIds, setConflictingIds] = useState<string[]>([]);
-  const [celebrating, setCelebrating] = useState(false);
+  const [requestingOtp, setRequestingOtp] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [creatingHold, setCreatingHold] = useState(false);
+  const [holdAction, setHoldAction] = useState<'select-slot' | 'continue' | 'add-another' | null>(null);
+  const [removingSessionId, setRemovingSessionId] = useState<string | null>(null);
+  const [showSuccessPulse, setShowSuccessPulse] = useState(false);
+  const [hold, setHold] = useState<BookingHoldResult | null>(null);
+  const [heldSessions, setHeldSessions] = useState<DraftSessionInput[]>([]);
+  const [otpRequest, setOtpRequest] = useState<BookingOtpRequestResult | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpErrors, setOtpErrors] = useState<string[]>([]);
+  const holdRemainingSeconds = hold
+    ? Math.max(0, Math.floor(
+        (Date.parse(hold.expiresAt) - (holdClock + holdClockOffsetMs)) / 1_000
+      ))
+    : 0;
 
   useEffect(() => {
     setDate((current) => (current < today ? today : current));
   }, [today]);
 
-  const computedSlots = useMemo(
-    () => getComputedSlotsForStation(store, stationId, date, now),
-    [store, stationId, date, now]
-  );
+  const validationStore = useMemo(() => {
+    const ownRanges = heldSessions.map((session) => ({
+      stationId: session.stationId,
+      date: session.date,
+      startTime: session.startTime,
+      endTime: session.endTime,
+    }));
+    return {
+      ...store,
+      publicBookedRanges: (store.publicBookedRanges || []).filter(
+        (range) =>
+          !ownRanges.some(
+            (own) =>
+              own.stationId === range.stationId &&
+              own.date === range.date &&
+              own.startTime === range.startTime &&
+              own.endTime === range.endTime
+          )
+      ),
+    };
+  }, [store, heldSessions]);
 
+  const computedSlots = useMemo(
+    () => getComputedSlotsForStation(validationStore, stationId, date, now),
+    [validationStore, stationId, date, now]
+  );
 
   const selectedRangeStarts = useMemo(() => {
     if (!selectedStartTime || !selectedEndTime) return new Set<string>();
@@ -177,52 +235,143 @@ export const BookingPage: React.FC = () => {
     }, 30);
   }, []);
 
+  const resetOtpFlow = useCallback(() => {
+    setOtpRequest(null);
+    setOtpCode('');
+    setOtpErrors([]);
+  }, []);
+
+  const ensureBookingHold = async (sessions: DraftSessionInput[]) => {
+    if (!sessions.length) throw new Error('Add at least one session before continuing.');
+    const clientRequestId = bookingClientRequestId.current || generateClientRequestId();
+    bookingClientRequestId.current = clientRequestId;
+    const result = await createBookingHold({
+      clientRequestId,
+      sessions: toOtpSessions(sessions),
+    });
+    setHold(result);
+    setHeldSessions(sessions);
+    setHoldClockOffsetMs(Date.parse(result.serverTime) - Date.now());
+    return result;
+  };
+
   const resetTimeSelection = () => {
     setSelectedStartTime('');
     setSelectedEndTime('');
     setClockPicker(null);
     setFeedback(null);
+    resetOtpFlow();
+
+    const selectionWasHeld = heldSessions.some(
+      (held) => !cartSessions.some((session) =>
+        session.stationId === held.stationId &&
+        session.gameId === held.gameId &&
+        session.date === held.date &&
+        session.startTime === held.startTime &&
+        session.endTime === held.endTime
+      )
+    );
+    if (!selectionWasHeld) return;
+
+    setCreatingHold(true);
+    const updateHold = cartSessions.length
+      ? ensureBookingHold(cartSessions)
+      : hold && bookingClientRequestId.current
+        ? releaseBookingHold(bookingClientRequestId.current, hold.holdId).then(() => {
+            bookingClientRequestId.current = null;
+            setHold(null);
+            setHeldSessions([]);
+          })
+        : Promise.resolve();
+    void updateHold
+      .catch((error) => {
+        setFeedback({
+          type: 'error',
+          message: error instanceof Error ? error.message : 'Could not release the previous slot hold.',
+        });
+      })
+      .finally(() => setCreatingHold(false));
   };
 
-  const handleSlotPick = (start: string) => {
-    setFeedback(null);
-    if (!selectedStartTime) {
-      setSelectedStartTime(start);
-      const end = minutesToTime(timeToMinutes(start) + 60);
-      setSelectedEndTime(end);
+  const commitSelectedRange = async (startTime: string, endTime: string) => {
+    if (!currentGame) {
+      setFeedback({ type: 'error', message: 'Choose a game for this station first.' });
       return;
     }
-    const startMins = timeToMinutes(selectedStartTime);
-    const clickedMins = timeToMinutes(start);
-    if (clickedMins > startMins) {
-      const end = minutesToTime(clickedMins + 60);
-      if (currentGame) {
-        const candidate: DraftSessionInput = { id: 'grid-probe', stationId, gameId: currentGame.id, date, startTime: selectedStartTime, endTime: end };
-        const check = validateSessionRequest(store, candidate, now);
-        if (!check.valid) { setFeedback({ type: 'error', message: check.error || 'That range is not available.' }); return; }
-      }
-      setSelectedEndTime(end);
-    } else if (clickedMins === startMins) {
-      setSelectedEndTime(minutesToTime(startMins + 60));
+    const candidate: DraftSessionInput = {
+      id: 'active-selection',
+      stationId,
+      gameId: currentGame.id,
+      date,
+      startTime,
+      endTime,
+    };
+    const overlap = cartSessions.find((session) =>
+      session.stationId === candidate.stationId &&
+      session.date === candidate.date &&
+      sessionsOverlap(candidate.startTime, candidate.endTime, session.startTime, session.endTime)
+    );
+    if (overlap) {
+      setFeedback({ type: 'error', message: 'This range overlaps a session already in your booking.' });
+      return;
+    }
+    const check = validateSessionRequest(validationStore, candidate, now);
+    if (!check.valid) {
+      setFeedback({ type: 'error', message: check.error || 'That range is not available.' });
+      return;
+    }
+
+    setSelectedStartTime(startTime);
+    setSelectedEndTime(endTime);
+    setFeedback(null);
+    setCreatingHold(true);
+    setHoldAction('select-slot');
+    try {
+      await ensureBookingHold([...cartSessions, candidate]);
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Could not hold this session. Please try another time.',
+      });
+    } finally {
+      setCreatingHold(false);
+      setHoldAction(null);
+    }
+  };
+
+  const handleSlotPick = async (start: string) => {
+    if (selectedRangeStarts.has(start)) {
+      resetTimeSelection();
+      return;
+    }
+    const selectedStart = selectedStartTime;
+    if (!selectedStart) {
+      await commitSelectedRange(start, minutesToTime(timeToMinutes(start) + 60));
+      return;
+    }
+    const startMinutes = timeToMinutes(selectedStart);
+    const clickedMinutes = timeToMinutes(start);
+    if (clickedMinutes > startMinutes) {
+      await commitSelectedRange(selectedStart, minutesToTime(clickedMinutes + 60));
+    } else if (clickedMinutes === startMinutes) {
+      await commitSelectedRange(selectedStart, minutesToTime(startMinutes + 60));
     } else {
-      setSelectedStartTime(start);
-      setSelectedEndTime(minutesToTime(clickedMins + 60));
+      await commitSelectedRange(start, minutesToTime(clickedMinutes + 60));
     }
   };
 
   /** Validates the current selection and adds it to the checkout. Returns true on success. */
-  const addCurrentToCart = (): boolean => {
+  const addCurrentToCart = (): DraftSessionInput | null => {
     setFeedback(null);
     setCheckoutErrors([]);
-    setConflictingIds([]);
 
     if (!currentGame) {
       setFeedback({ type: 'error', message: 'Choose a game for this station first.' });
-      return false;
+      return null;
     }
     if (!selectedStartTime || !selectedEndTime) {
       setFeedback({ type: 'error', message: 'Pick an available start time.' });
-      return false;
+      return null;
     }
 
     const candidate: DraftSessionInput = {
@@ -234,10 +383,10 @@ export const BookingPage: React.FC = () => {
       endTime: selectedEndTime,
     };
 
-    const storeCheck = validateSessionRequest(store, candidate, new Date());
+    const storeCheck = validateSessionRequest(validationStore, candidate, now);
     if (!storeCheck.valid) {
       setFeedback({ type: 'error', message: storeCheck.error || 'That time range is not available.' });
-      return false;
+      return null;
     }
 
     const cartOverlap = cartSessions.find(
@@ -254,35 +403,92 @@ export const BookingPage: React.FC = () => {
           cartOverlap.endTime
         )}). Choose another time or station.`,
       });
-      return false;
+      return null;
     }
 
+    resetOtpFlow();
     setCartSessions((prev) => [...prev, candidate]);
     setSelectedStartTime('');
     setFieldErrors((prev) => ({ ...prev, sessions: undefined }));
-    return true;
+    return candidate;
   };
 
-  const handleContinueFromTime = () => {
+  const handleContinueFromTime = async () => {
+    let sessions = cartSessions;
     if (selectedStartTime) {
-      if (!addCurrentToCart()) return;
+      const added = addCurrentToCart();
+      if (!added) return;
+      sessions = [...cartSessions, added];
     } else if (cartSessions.length === 0) {
       setFeedback({ type: 'error', message: 'Pick an available start time to continue.' });
       return;
     }
-    go(4);
-  };
-
-  const handleAddAnother = () => {
-    if (!addCurrentToCart()) return;
-    setFeedback({ type: 'success', message: 'Session added. Choose another station or game, or continue to your details.' });
-    go(1);
-  };
-
-  const handleRemoveCartSession = (id: string) => {
-    setCartSessions((prev) => prev.filter((s) => s.id !== id));
-    setConflictingIds((prev) => prev.filter((c) => c !== id));
+    setCreatingHold(true);
+    setHoldAction('continue');
     setCheckoutErrors([]);
+    try {
+      await ensureBookingHold(sessions);
+      go(4);
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Could not reserve these sessions. Please retry.',
+      });
+    } finally {
+      setCreatingHold(false);
+      setHoldAction(null);
+    }
+  };
+
+  const handleAddAnother = async () => {
+    const added = addCurrentToCart();
+    if (!added) return;
+    const sessions = [...cartSessions, added];
+    setCreatingHold(true);
+    setHoldAction('add-another');
+    setCheckoutErrors([]);
+    try {
+      await ensureBookingHold(sessions);
+      setFeedback({ type: 'success', message: 'Session held. Choose another station or game, or continue to your details.' });
+      go(1);
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Could not reserve this session. Please retry.',
+      });
+    } finally {
+      setCreatingHold(false);
+      setHoldAction(null);
+    }
+  };
+
+  const handleRemoveCartSession = async (id: string) => {
+    resetOtpFlow();
+    const sessions = cartSessions.filter((session) => session.id !== id);
+    setCartSessions(sessions);
+    setCheckoutErrors([]);
+    if (step >= 4) go(4);
+    setRemovingSessionId(id);
+    setCreatingHold(true);
+    try {
+      if (!sessions.length) {
+        if (hold && bookingClientRequestId.current) {
+          await releaseBookingHold(bookingClientRequestId.current, hold.holdId);
+        }
+        bookingClientRequestId.current = null;
+        setHold(null);
+        setHeldSessions([]);
+      } else {
+        await ensureBookingHold(sessions);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not update the slot hold.';
+      if (step < 4) setFeedback({ type: 'error', message });
+      else setCheckoutErrors([message]);
+    } finally {
+      setCreatingHold(false);
+      setRemovingSessionId(null);
+    }
   };
 
   const enrichedCart = useMemo(
@@ -310,64 +516,147 @@ export const BookingPage: React.FC = () => {
     [enrichedCart]
   );
 
-  const handleDetailsNext = (e: React.FormEvent) => {
+  const handleDetailsNext = async (e: React.FormEvent) => {
     e.preventDefault();
     const check = validateCheckoutForm({
       customer: { name: customerName, mobile: customerMobile },
       disclaimerAccepted,
       sessionCount: cartSessions.length,
     });
-    setFieldErrors(check.errors);
-    if (!check.valid) return;
-    go(5);
+    const emailError = validateGmailAddress(customerEmail);
+    setFieldErrors({ ...check.errors, email: emailError });
+    if (!check.valid || emailError) return;
+    setCheckoutErrors([]);
+    setRequestingOtp(true);
+    try {
+      const currentHold = hold && holdRemainingSeconds > 0
+        ? hold
+        : await ensureBookingHold(cartSessions);
+      const clientRequestId = bookingClientRequestId.current;
+      if (!clientRequestId) throw new Error('The booking request could not be initialized.');
+      await refreshPublicData();
+      const response = await requestBookingOtp({
+        clientRequestId,
+        requestId: generateClientRequestId(),
+        holdId: currentHold.holdId,
+        customer: {
+          name: customerName.trim(),
+          mobile: customerMobile,
+          email: customerEmail.trim().toLowerCase(),
+        },
+        sessions: toOtpSessions(cartSessions),
+      });
+      setOtpRequest(response);
+      setOtpCode('');
+      setOtpErrors([]);
+      go(5);
+    } catch (error) {
+      setCheckoutErrors([
+        error instanceof Error ? error.message : 'Could not send a verification code. Please retry.',
+      ]);
+    } finally {
+      setRequestingOtp(false);
+    }
   };
 
-  const handleConfirmBooking = () => {
-    setCheckoutErrors([]);
-    setConflictingIds([]);
-
-    const check = validateCheckoutForm({
-      customer: { name: customerName, mobile: customerMobile },
-      disclaimerAccepted,
-      sessionCount: cartSessions.length,
-    });
-    setFieldErrors(check.errors);
-    if (!check.valid) {
-      go(4);
-      return;
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpRequest) return;
+    setOtpErrors([]);
+    setVerifyingOtp(true);
+    try {
+      const currentHold = hold || await ensureBookingHold(cartSessions);
+      const clientRequestId = bookingClientRequestId.current;
+      if (!clientRequestId) throw new Error('The booking request could not be initialized.');
+      const result = await verifyBookingOtpAndCreateBooking({
+        clientRequestId,
+        requestId: otpRequest.requestId,
+        holdId: currentHold.holdId,
+        code: otpCode,
+        disclaimerAccepted: true,
+        customer: {
+          name: customerName.trim(),
+          mobile: customerMobile,
+          email: customerEmail.trim().toLowerCase(),
+        },
+        sessions: toOtpSessions(cartSessions),
+      });
+      setHold(null);
+      setHeldSessions([]);
+      bookingClientRequestId.current = null;
+      const emailStatus = result.receiptEmailStatus
+        ? `?receiptEmail=${encodeURIComponent(result.receiptEmailStatus)}`
+        : '';
+      setShowSuccessPulse(true);
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 850));
+      navigate(`/booking/${encodeURIComponent(result.booking.id)}${emailStatus}`, result.booking);
+    } catch (error) {
+      setOtpErrors([
+        error instanceof Error ? error.message : 'Could not confirm the booking. Please retry.',
+      ]);
+    } finally {
+      setVerifyingOtp(false);
     }
+  };
 
-    const result = createBooking(cartSessions, { name: customerName, mobile: customerMobile }, disclaimerAccepted);
-    if (!result.ok) {
-      setCheckoutErrors(result.errors);
-      setConflictingIds(result.conflictingSessionIds);
-      return;
+  const handleResendOtp = async () => {
+    setOtpErrors([]);
+    setRequestingOtp(true);
+    try {
+      const currentHold = await ensureBookingHold(cartSessions);
+      const clientRequestId = bookingClientRequestId.current;
+      if (!clientRequestId) throw new Error('The booking request could not be initialized.');
+      const response = await requestBookingOtp({
+        clientRequestId,
+        requestId: generateClientRequestId(),
+        holdId: currentHold.holdId,
+        customer: {
+          name: customerName.trim(),
+          mobile: customerMobile,
+          email: customerEmail.trim().toLowerCase(),
+        },
+        sessions: toOtpSessions(cartSessions),
+      });
+      setOtpRequest(response);
+      setOtpCode('');
+    } catch (error) {
+      setOtpErrors([
+        error instanceof Error ? error.message : 'Could not resend the verification code. Please retry.',
+      ]);
+    } finally {
+      setRequestingOtp(false);
     }
-
-    const target = `/booking/${result.booking.id}`;
-    if (reduced) {
-      navigate(target);
-      return;
-    }
-    setCelebrating(true);
-    window.setTimeout(() => navigate(target), SUCCESS_MS);
   };
 
   const backdrop = currentGame ? getPosterUrl(store, currentGame.id) : '';
-  const stepTitles = ['Choose a station', 'Choose a game', 'Pick a date and time', 'Your details', 'Review and confirm'];
+  const stepTitles = ['Choose a station', 'Choose a game', 'Pick a date and time', 'Your details', 'Confirm your booking'];
   const canContinueTime = !!selectedStartTime || cartSessions.length > 0;
   const mobileNextLabel =
-    step === 1 ? 'Choose station' : step === 2 ? 'Choose game' : step === 3 ? 'Continue' : step === 4 ? 'Review' : 'Confirm';
+    step === 1
+      ? 'Select a station above'
+      : step === 2
+        ? 'Select a game above'
+        : step === 3
+          ? 'Continue'
+          : step === 4
+            ? 'Send code'
+            : 'Enter code above';
   const mobileNextDisabled =
-    step < 3 || (step === 3 && !canContinueTime) || (step === 5 && (celebrating || cartSessions.length === 0));
+    step < 3 ||
+    (step === 3 && !canContinueTime) ||
+    (step === 3 && creatingHold) ||
+    (step === 4 && (requestingOtp || creatingHold)) ||
+    step === 5;
+  const mobileNextBusy = (step === 3 && creatingHold) || (step === 4 && (requestingOtp || creatingHold));
+  const mobileBackDisabled = creatingHold || requestingOtp || verifyingOtp;
   const handleMobileNext = () => {
     if (step === 3) handleContinueFromTime();
     else if (step === 4) detailsFormRef.current?.requestSubmit();
-    else if (step === 5) handleConfirmBooking();
   };
 
   return (
     <>
+    {showSuccessPulse && <SuccessPulse />}
     {clockPicker && (
       <ClockTimePicker
         label={clockPicker === 'start' ? 'Start time' : 'End time'}
@@ -378,35 +667,10 @@ export const BookingPage: React.FC = () => {
         onClose={() => setClockPicker(null)}
         onChange={(time) => {
           if (clockPicker === 'start') {
-            setSelectedStartTime(time);
-            setSelectedEndTime(minutesToTime(timeToMinutes(time) + 60));
+            void commitSelectedRange(time, minutesToTime(timeToMinutes(time) + 60));
           } else {
-            if (!currentGame) return;
-            const candidate: DraftSessionInput = {
-              id: 'clock-probe',
-              stationId,
-              gameId: currentGame.id,
-              date,
-              startTime: selectedStartTime,
-              endTime: time,
-            };
-            const check = validateSessionRequest(store, candidate, new Date());
-            const overlap = cartSessions.some((e) =>
-              e.stationId === stationId && e.date === date &&
-              sessionsOverlap(selectedStartTime, time, e.startTime, e.endTime)
-            );
-            if (!check.valid || overlap) {
-              setFeedback({
-                type: 'error',
-                message: check.valid
-                  ? 'This end time overlaps a session already in your booking.'
-                  : (check.error || 'That end time is not available.')
-              });
-              return;
-            }
-            setSelectedEndTime(time);
+            void commitSelectedRange(selectedStartTime, time);
           }
-          setFeedback(null);
         }}
       />
     )}
@@ -425,8 +689,7 @@ export const BookingPage: React.FC = () => {
           <div ref={topRef} className="scroll-mt-24">
             <h1 className="mm-display text-[clamp(2.25rem,5vw,3.75rem)]">Book your session</h1>
             <p className="mm-muted mt-3 max-w-xl text-base">
-              No payment online. You pay at the counter. Sessions run in one-hour
-              blocks and you get a Booking ID straight away.
+              Choose sessions and hold your selected slots for three minutes while you complete your booking.
               {' '}<strong>{store.settings.open24Hours ? 'Open 24 hours.' : `Open ${store.settings.operatingOpenTime} – ${store.settings.operatingCloseTime}.`}</strong>
             </p>
           </div>
@@ -441,7 +704,7 @@ export const BookingPage: React.FC = () => {
                 <li key={s.id} className="flex flex-1 items-center gap-2">
                   <button
                     type="button"
-                    disabled={!reachable}
+                    disabled={!reachable || creatingHold}
                     onClick={() => go(s.id)}
                     aria-current={current ? 'step' : undefined}
                     className="flex min-h-11 min-w-11 items-center justify-center gap-0 text-left disabled:cursor-default md:min-w-0 md:justify-start md:gap-2"
@@ -471,7 +734,7 @@ export const BookingPage: React.FC = () => {
           </p>
 
           <div className="mt-8 grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-8">
+            <div className={step === 5 ? 'lg:col-span-12' : 'lg:col-span-8'}>
               <AnimatePresence mode="wait" initial={false}>
                 <motion.section
                   key={step}
@@ -517,6 +780,7 @@ export const BookingPage: React.FC = () => {
                           <button
                             key={station.id}
                             type="button"
+                            disabled={creatingHold}
                             onClick={() => {
                               setStationId(station.id);
                               resetTimeSelection();
@@ -583,7 +847,7 @@ export const BookingPage: React.FC = () => {
                                   go(3);
                                 }}
                                 aria-pressed={selected}
-                                disabled={comingSoon}
+                                disabled={comingSoon || creatingHold}
                                 className="mm-chip mm-image-card group relative flex min-h-[210px] flex-col justify-end overflow-hidden p-4 text-left disabled:opacity-60 sm:min-h-[230px]"
                               >
                                 {img && (
@@ -611,6 +875,11 @@ export const BookingPage: React.FC = () => {
                           })}
                         </div>
                       )}
+                      <div className="mt-5 hidden justify-start md:flex">
+                        <button type="button" onClick={() => go(1)} className="mm-btn mm-btn-ghost mm-btn-sm">
+                          <ArrowLeft className="h-4 w-4" /> Back to stations
+                        </button>
+                      </div>
                     </>
                   )}
 
@@ -624,6 +893,7 @@ export const BookingPage: React.FC = () => {
                             <button
                               key={c.value}
                               type="button"
+                              disabled={creatingHold}
                               aria-pressed={date === c.value}
                               onClick={() => {
                                 setDate(c.value);
@@ -646,6 +916,7 @@ export const BookingPage: React.FC = () => {
                             type="date"
                             value={date}
                             min={today}
+                            disabled={creatingHold}
                             onChange={(e) => {
                               setDate(e.target.value || today);
                               resetTimeSelection();
@@ -657,11 +928,11 @@ export const BookingPage: React.FC = () => {
 
                       <div>
                         <div className="grid grid-cols-2 gap-3">
-                          <button type="button" onClick={() => setClockPicker('start')} className="mm-chip min-h-16 p-3 text-left">
+                          <button type="button" onClick={() => setClockPicker('start')} disabled={creatingHold} className="mm-chip min-h-16 p-3 text-left disabled:opacity-50">
                             <span className="block text-xs font-semibold text-[var(--mm-text-muted)]">Start time</span>
                             <span className="mm-display mt-1 block text-2xl">{selectedStartTime ? formatTime12Hour(selectedStartTime) : 'Choose'}</span>
                           </button>
-                          <button type="button" onClick={() => selectedStartTime && setClockPicker('end')} disabled={!selectedStartTime} className="mm-chip min-h-16 p-3 text-left disabled:opacity-50">
+                          <button type="button" onClick={() => selectedStartTime && setClockPicker('end')} disabled={!selectedStartTime || creatingHold} className="mm-chip min-h-16 p-3 text-left disabled:opacity-50">
                             <span className="block text-xs font-semibold text-[var(--mm-text-muted)]">End time</span>
                             <span className="mm-display mt-1 block text-2xl">{selectedEndTime ? formatTime12Hour(selectedEndTime) : 'Choose'}</span>
                           </button>
@@ -718,14 +989,16 @@ export const BookingPage: React.FC = () => {
                                   key={slot.startTime}
                                   type="button"
                                   data-state={state}
-                                  disabled={isBooked || isDisabled || isInCart}
+                                  disabled={isBooked || isDisabled || isInCart || creatingHold}
                                   onClick={() => handleSlotPick(slot.startTime)}
                                   aria-pressed={isSelected}
                                   aria-label={`${formatTimeRange12Hour(slot.startTime, slot.endTime)}, ${label}`}
                                   className="mm-slot"
                                 >
-                                  <span className="block whitespace-nowrap font-mono text-xs font-bold tabular-nums">
-                                    {formatTimeRange12Hour(slot.startTime, slot.endTime)}
+                                  <span className="flex flex-wrap items-center gap-x-1 font-mono text-[11px] font-bold leading-tight tabular-nums">
+                                    <span className="whitespace-nowrap">{formatTime12Hour(slot.startTime)}</span>
+                                    <span aria-hidden="true">-</span>
+                                    <span className="whitespace-nowrap">{formatTime12Hour(slot.endTime)}</span>
                                   </span>
                                   <span className="mt-0.5 block text-xs opacity-90">{label}</span>
                                 </button>
@@ -751,26 +1024,52 @@ export const BookingPage: React.FC = () => {
                         )}
                       </div>
 
+                      {selectedStartTime && (hold || holdAction === 'select-slot') && (
+                        <div
+                          role="status"
+                          className={`rounded-lg border p-3 text-sm ${
+                            creatingHold
+                              ? 'border-amber-700/35 bg-amber-50 text-amber-900'
+                              : holdRemainingSeconds > 0
+                              ? 'border-emerald-700/35 bg-emerald-50 text-emerald-900'
+                              : 'border-amber-700/35 bg-amber-50 text-amber-900'
+                          }`}
+                        >
+                          {creatingHold ? (
+                            <span className="inline-flex items-center gap-2">
+                              <HorseLoadingIndicator /> Reserving your selected session…
+                            </span>
+                          ) : holdRemainingSeconds > 0 ? (
+                            `Selected session held for ${Math.floor(holdRemainingSeconds / 60)}:${String(holdRemainingSeconds % 60).padStart(2, '0')}.`
+                          ) : (
+                            'Your slot hold expired. Select the session again to reserve it.'
+                          )}
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <button type="button" onClick={() => go(2)} className="mm-btn mm-btn-ghost mm-btn-sm">
+                        <button type="button" onClick={() => go(2)} className="mm-btn mm-btn-ghost mm-btn-sm mm-back-desktop">
                           <ArrowLeft className="h-4 w-4" /> Back
                         </button>
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
                             onClick={handleAddAnother}
-                            disabled={!selectedStartTime}
+                            disabled={!selectedStartTime || creatingHold}
                             className="mm-btn mm-btn-ghost mm-btn-sm disabled:opacity-40"
                           >
-                            <Plus className="h-4 w-4" /> Add another session
+                            {holdAction === 'add-another' ? <HorseLoadingIndicator /> : <Plus className="h-4 w-4" />}
+                            {holdAction === 'add-another' ? 'Adding session…' : 'Add another session'}
                           </button>
                           <button
                             type="button"
                             onClick={handleContinueFromTime}
-                            disabled={!canContinueTime}
+                            disabled={!canContinueTime || creatingHold}
                             className="mm-btn mm-btn-primary mm-btn-sm disabled:opacity-40"
                           >
-                            Continue <ArrowRight className="h-4 w-4" />
+                            {holdAction === 'continue' && <HorseLoadingIndicator />}
+                            {holdAction === 'continue' ? 'Reserving…' : 'Continue'}
+                            {holdAction !== 'continue' && <ArrowRight className="h-4 w-4" />}
                           </button>
                         </div>
                       </div>
@@ -780,6 +1079,20 @@ export const BookingPage: React.FC = () => {
                   {/* STEP 4 — details */}
                   {step === 4 && (
                     <form ref={detailsFormRef} onSubmit={handleDetailsNext} noValidate className="mt-5 space-y-5">
+                      {hold && (
+                        <div
+                          role="status"
+                          className={`rounded-lg border p-3 text-sm ${
+                            holdRemainingSeconds > 0
+                              ? 'border-emerald-700/35 bg-emerald-50 text-emerald-900'
+                              : 'border-amber-700/35 bg-amber-50 text-amber-900'
+                          }`}
+                        >
+                          {holdRemainingSeconds > 0
+                            ? `Your selected sessions are held for ${Math.floor(holdRemainingSeconds / 60)}:${String(holdRemainingSeconds % 60).padStart(2, '0')}.`
+                            : 'Your slot hold expired. Sending a verification code will reserve the selected sessions again if they remain available.'}
+                        </div>
+                      )}
                       <div>
                         <label htmlFor="customer-name" className="mb-1.5 block text-base font-semibold text-[var(--mm-text)]">
                           Full name
@@ -793,6 +1106,7 @@ export const BookingPage: React.FC = () => {
                           aria-invalid={!!fieldErrors.name}
                           onChange={(e) => {
                             setCustomerName(e.target.value);
+                            resetOtpFlow();
                             setFieldErrors((p) => ({ ...p, name: undefined }));
                           }}
                           className="mm-input"
@@ -814,11 +1128,34 @@ export const BookingPage: React.FC = () => {
                           aria-invalid={!!fieldErrors.mobile}
                           onChange={(e) => {
                             setCustomerMobile(e.target.value);
+                            resetOtpFlow();
                             setFieldErrors((p) => ({ ...p, mobile: undefined }));
                           }}
                           className="mm-input"
                         />
                         {fieldErrors.mobile && <p role="alert" className="mt-1 text-sm font-medium text-red-700">{fieldErrors.mobile}</p>}
+                      </div>
+
+                      <div>
+                        <label htmlFor="customer-email" className="mb-1.5 block text-base font-semibold text-[var(--mm-text)]">
+                          Gmail address
+                        </label>
+                        <input
+                          id="customer-email"
+                          type="email"
+                          inputMode="email"
+                          autoComplete="email"
+                          placeholder="you@gmail.com"
+                          value={customerEmail}
+                          aria-invalid={!!fieldErrors.email}
+                          onChange={(e) => {
+                            setCustomerEmail(e.target.value);
+                            resetOtpFlow();
+                            setFieldErrors((p) => ({ ...p, email: undefined }));
+                          }}
+                          className="mm-input"
+                        />
+                        {fieldErrors.email && <p role="alert" className="mt-1 text-sm font-medium text-red-700">{fieldErrors.email}</p>}
                       </div>
 
                       <div className="rounded-lg border border-[var(--mm-line)] bg-[var(--mm-surface-2)] p-4">
@@ -839,28 +1176,38 @@ export const BookingPage: React.FC = () => {
                       </div>
 
                       {fieldErrors.sessions && <p role="alert" className="text-base font-medium text-red-700">{fieldErrors.sessions}</p>}
+                      {checkoutErrors.length > 0 && (
+                        <div role="alert" className="rounded-lg border border-red-700/40 bg-red-50 p-3 text-sm text-red-800">
+                          {checkoutErrors.map((error) => <p key={error}>{error}</p>)}
+                        </div>
+                      )}
 
-                      <div className="flex items-center justify-between gap-3">
-                        <button type="button" onClick={() => go(3)} className="mm-btn mm-btn-ghost mm-btn-sm">
+                      <div className="flex items-center justify-end gap-3 md:justify-between">
+                        <button type="button" onClick={() => go(3)} className="mm-btn mm-btn-ghost mm-btn-sm mm-back-desktop">
                           <ArrowLeft className="h-4 w-4" /> Back
                         </button>
-                        <button type="submit" className="mm-btn mm-btn-primary mm-btn-sm">
-                          Review booking <ArrowRight className="h-4 w-4" />
+                        <button
+                          type="submit"
+                          disabled={requestingOtp || creatingHold}
+                          className="mm-btn mm-btn-primary mm-btn-sm disabled:opacity-50"
+                        >
+                          {(requestingOtp || creatingHold) && <HorseLoadingIndicator />}
+                          {requestingOtp ? 'Sending verification code…' : creatingHold ? 'Refreshing slot hold…' : 'Send verification code'}
+                          {!requestingOtp && !creatingHold && <ArrowRight className="h-4 w-4" />}
                         </button>
                       </div>
                     </form>
                   )}
 
-                  {/* STEP 5 — review + confirm */}
+                  {/* STEP 5 — verify email */}
                   {step === 5 && (
                     <div className="mt-5 space-y-5">
                       <div className="space-y-3">
                         {enrichedCart.map((item, idx) => {
-                          const conflict = conflictingIds.includes(item.draft.id);
                           return (
                             <div
                               key={item.draft.id}
-                              className={`rounded-lg border p-4 ${conflict ? 'border-red-700 bg-red-50' : 'border-[var(--mm-line)] bg-[var(--mm-surface-2)]'}`}
+                              className="rounded-lg border border-[var(--mm-line)] bg-[var(--mm-surface-2)] p-4"
                             >
                               <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0">
@@ -895,39 +1242,95 @@ export const BookingPage: React.FC = () => {
                       </div>
 
                       <div className="flex items-center justify-between rounded-lg border border-[var(--mm-accent)]/35 bg-[color-mix(in_srgb,var(--mm-accent)_8%,var(--mm-surface))] px-4 py-3">
-                        <span className="text-sm font-semibold">Total to pay at the counter</span>
+                        <span className="text-sm font-semibold">Estimated total · final price confirmed by server</span>
                         <span className="mm-display text-3xl">{formatCurrency(combinedTotal, symbol)}</span>
                       </div>
 
-                      <p className="text-base text-[var(--mm-text-dim)]">
-                        Booking for <strong className="text-[var(--mm-text)]">{customerName}</strong> · {customerMobile}
-                      </p>
-
-                      {checkoutErrors.length > 0 && (
-                        <div role="alert" className="space-y-1 rounded-lg border border-red-700/40 bg-red-50 p-3 text-base text-red-800">
-                          <div className="flex items-center gap-1.5 font-semibold text-red-900">
-                            <ShieldAlert className="h-4 w-4" /> Could not complete the booking
-                          </div>
-                          {checkoutErrors.map((err, i) => (
-                            <p key={i}>{err}</p>
-                          ))}
-                          <p className="pt-1 text-sm text-red-800">
-                            Remove the highlighted session in the panel and choose another time.
-                          </p>
+                      {hold && (
+                        <div
+                          role="status"
+                          className={`rounded-lg border p-3 text-sm ${
+                            holdRemainingSeconds > 0
+                              ? 'border-emerald-700/35 bg-emerald-50 text-emerald-900'
+                              : 'border-amber-700/35 bg-amber-50 text-amber-900'
+                          }`}
+                        >
+                          {holdRemainingSeconds > 0
+                            ? `Your selected sessions are held for ${Math.floor(holdRemainingSeconds / 60)}:${String(holdRemainingSeconds % 60).padStart(2, '0')}.`
+                            : 'Your slot hold expired. Resend the code to recheck availability and start a new hold.'}
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between gap-3">
-                        <button type="button" onClick={() => go(4)} className="mm-btn mm-btn-ghost mm-btn-sm">
-                          <ArrowLeft className="h-4 w-4" /> Back
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleConfirmBooking}
-                          disabled={celebrating || cartSessions.length === 0}
-                          className="mm-btn mm-btn-primary mm-sheen disabled:opacity-50"
-                        >
-                          Confirm booking
+                      {otpRequest && (
+                        <div className="rounded-lg border border-[var(--mm-line)] bg-[var(--mm-surface-2)] p-4">
+                          <p className="text-base text-[var(--mm-text-dim)]">
+                            Verification code sent to <strong className="text-[var(--mm-text)]">{otpRequest.maskedEmail}</strong>.
+                            {' '}It expires at{' '}
+                            {new Date(otpRequest.expiresAt).toLocaleTimeString('en-IN', {
+                              hour: 'numeric',
+                              minute: '2-digit',
+                              timeZone: 'Asia/Kolkata',
+                            })}.
+                          </p>
+
+                          <form onSubmit={handleVerifyOtp} className="mt-4 space-y-3">
+                            <div>
+                              <label htmlFor="booking-otp" className="mb-1.5 block text-base font-semibold text-[var(--mm-text)]">
+                                Six-digit code
+                              </label>
+                              <input
+                                id="booking-otp"
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                pattern="[0-9]{6}"
+                                maxLength={6}
+                                value={otpCode}
+                                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                className="mm-input max-w-xs font-mono text-lg tracking-[0.3em]"
+                                aria-describedby="otp-help"
+                              />
+                              <p id="otp-help" className="mm-subtle mt-1 text-sm">
+                                The code is valid for three minutes. You have up to three attempts.
+                              </p>
+                            </div>
+                            {otpErrors.length > 0 && (
+                              <div role="alert" className="rounded-lg border border-red-700/40 bg-red-50 p-3 text-sm text-red-800">
+                                {otpErrors.map((error) => <p key={error}>{error}</p>)}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="submit"
+                                disabled={verifyingOtp || otpCode.length !== 6}
+                                className="mm-btn mm-btn-primary mm-btn-sm disabled:opacity-50"
+                              >
+                                {verifyingOtp && <HorseLoadingIndicator />}
+                                {verifyingOtp ? 'Confirming booking…' : 'Confirm booking'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleResendOtp}
+                                disabled={requestingOtp}
+                                className="mm-btn mm-btn-ghost mm-btn-sm disabled:opacity-50"
+                              >
+                                {requestingOtp && <HorseLoadingIndicator />}
+                                {requestingOtp ? 'Sending…' : 'Resend code'}
+                              </button>
+                            </div>
+                          </form>
+                        </div>
+                      )}
+
+                      {!otpRequest && (
+                        <div role="status" className="rounded-lg border border-[var(--mm-accent)]/35 bg-[color-mix(in_srgb,var(--mm-accent)_8%,var(--mm-surface))] p-3 text-sm text-[var(--mm-text-dim)]">
+                          Your sessions are held. Submit your details to receive a one-time email code, then confirm the booking.
+                        </div>
+                      )}
+
+                      <div className="hidden items-center justify-between gap-3 md:flex">
+                        <button type="button" onClick={() => go(4)} disabled={creatingHold} className="mm-btn mm-btn-ghost mm-btn-sm disabled:opacity-50">
+                          <ArrowLeft className="h-4 w-4" /> Back to details
                         </button>
                       </div>
                     </div>
@@ -937,7 +1340,7 @@ export const BookingPage: React.FC = () => {
             </div>
 
             {/* Running summary */}
-            <aside className="mm-booking-summary lg:sticky lg:top-24 lg:col-span-4" aria-label="Your booking so far">
+            <aside className={`mm-booking-summary lg:sticky lg:top-24 lg:col-span-4 ${step === 5 ? 'hidden' : ''}`} aria-label="Your booking so far">
               <div className="mm-card p-5">
                 <div className="flex items-center justify-between border-b border-[var(--mm-line)] pb-3">
                   <h2 className="mm-display text-2xl">Your booking</h2>
@@ -980,9 +1383,7 @@ export const BookingPage: React.FC = () => {
                     {enrichedCart.map((item) => (
                       <li
                         key={item.draft.id}
-                        className={`rounded-lg border p-3 text-sm ${
-                          conflictingIds.includes(item.draft.id) ? 'border-red-700 bg-red-50' : 'border-[var(--mm-line)] bg-[var(--mm-surface-2)]'
-                        }`}
+                        className="rounded-lg border border-[var(--mm-line)] bg-[var(--mm-surface-2)] p-3 text-sm"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -1001,10 +1402,19 @@ export const BookingPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleRemoveCartSession(item.draft.id)}
+                              disabled={creatingHold}
                               aria-label={`Remove session ${item.gameName}`}
-                              className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-red-700 hover:text-red-900"
+                              className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-red-700 hover:text-red-900 disabled:opacity-50"
                             >
-                              <Trash2 className="h-3.5 w-3.5" /> Remove
+                              {removingSessionId === item.draft.id ? (
+                                <>
+                                  <HorseLoadingIndicator /> Removing…
+                                </>
+                              ) : (
+                                <>
+                                  <Trash2 className="h-3.5 w-3.5" /> Remove
+                                </>
+                              )}
                             </button>
                           </div>
                         </div>
@@ -1037,13 +1447,27 @@ export const BookingPage: React.FC = () => {
                     {formatCurrency(enrichedCart.length > 0 ? combinedTotal : currentQuote?.sessionTotal || 0, symbol)}
                   </strong>
                 </div>
+                {step > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => go(step - 1)}
+                    disabled={mobileBackDisabled}
+                    aria-label={`Back to ${STEPS[step - 2].label}`}
+                    className="mm-btn mm-btn-ghost mm-btn-sm shrink-0 px-3 disabled:opacity-50"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>Back</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleMobileNext}
                   disabled={mobileNextDisabled}
                   className="mm-btn mm-btn-primary mm-btn-sm flex-1 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {mobileNextLabel} <ArrowRight className="h-4 w-4" />
+                  {mobileNextBusy && <HorseLoadingIndicator />}
+                  {mobileNextBusy ? (step === 3 ? 'Reserving…' : 'Sending…') : mobileNextLabel}
+                  {!mobileNextDisabled && !mobileNextBusy && <ArrowRight className="h-4 w-4" />}
                 </button>
               </div>
             </aside>
@@ -1051,7 +1475,6 @@ export const BookingPage: React.FC = () => {
         </div>
       </div>
 
-      <AnimatePresence>{celebrating && <SuccessPulse />}</AnimatePresence>
     </CustomerLayout>
     </>
   );

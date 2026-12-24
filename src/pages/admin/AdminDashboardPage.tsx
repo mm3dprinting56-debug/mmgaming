@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CalendarPlus,
   CalendarCheck2,
   CalendarClock,
   CheckCircle2,
@@ -25,17 +26,12 @@ import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { StatusBanner, StatusNotice } from '../../components/admin/StatusBanner';
 import { Booking, StationId } from '../../types/models';
 import { getComputedSlotsForStation } from '../../services/bookingEngine';
-import {
-  setSlotDisabled,
-  toggleGameEnabled,
-  updateBookingStatus,
-} from '../../services/catalogService';
 import { calculateDailyReport } from '../../utils/reportCalculator';
 import { formatTimeRange12Hour, getTodayDateString } from '../../utils/dateTime';
 import { formatCurrency, getGamePricePerHour } from '../../utils/priceCalculator';
 
 export const AdminDashboardPage: React.FC = () => {
-  const { store, navigate } = useAppContext();
+  const { store, navigate, runAdminAction } = useAppContext();
   const today = useMemo(() => getTodayDateString(), []);
 
   const [slotStation, setSlotStation] = useState<StationId>('ps5');
@@ -95,24 +91,30 @@ export const AdminDashboardPage: React.FC = () => {
     return new Set(store.bookings.map((b) => b.customer.mobile.trim())).size;
   }, [store.bookings]);
 
-  const handleCompleteBooking = (booking: Booking) => {
-    const result = updateBookingStatus(booking.id, 'Completed');
-    if (!result.ok) {
-      showNotice(result.error, 'error');
-      return;
+  const handleCompleteBooking = async (booking: Booking) => {
+    try {
+      await runAdminAction('updateAdminBookingStatus', {
+        bookingId: booking.id,
+        status: 'Completed',
+      });
+      showNotice(`Marked ${booking.id} (${booking.customer.name}) as Completed.`);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not complete the booking.', 'error');
     }
-    showNotice(`Marked ${booking.id} (${booking.customer.name}) as Completed.`);
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = async () => {
     if (!cancelTarget) return;
-    const result = updateBookingStatus(cancelTarget.id, 'Cancelled');
-    if (!result.ok) {
-      showNotice(result.error, 'error');
-      return;
+    try {
+      await runAdminAction('updateAdminBookingStatus', {
+        bookingId: cancelTarget.id,
+        status: 'Cancelled',
+      });
+      showNotice(`Cancelled ${cancelTarget.id} and reopened its reserved time slots.`);
+      setCancelTarget(null);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not cancel the booking.', 'error');
     }
-    showNotice(`Cancelled ${cancelTarget.id} and reopened its reserved time slots.`);
-    setCancelTarget(null);
   };
 
   return (
@@ -140,6 +142,14 @@ export const AdminDashboardPage: React.FC = () => {
         >
           <span className="text-xs font-semibold text-[#cbbcd9]">Quick Tasks:</span>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/admin/bookings?create=1')}
+              className="btn-vice-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Book Slot</span>
+            </button>
             <button
               type="button"
               onClick={() => navigate('/admin/games')}
@@ -556,14 +566,13 @@ export const AdminDashboardPage: React.FC = () => {
                         aria-checked={game.enabled}
                         aria-label={`Toggle ${game.name}`}
                         onClick={() => {
-                          const res = toggleGameEnabled(game.id);
-                          if (!res.ok) {
-                            showNotice(res.error, 'error');
-                          } else {
-                            showNotice(
+                          void runAdminAction('toggleGameEnabled', { gameId: game.id })
+                            .then(() => showNotice(
                               `${game.name} is now ${!game.enabled ? 'Live' : 'Hidden'} on the Customer Website.`
+                            ))
+                            .catch((error: unknown) =>
+                              showNotice(error instanceof Error ? error.message : 'Could not update the game.', 'error')
                             );
-                          }
                         }}
                         className={`relative inline-flex h-5 w-10 items-center rounded-full border transition-colors ${
                           game.enabled
@@ -633,16 +642,20 @@ export const AdminDashboardPage: React.FC = () => {
                     disabled={isBooked}
                     onClick={() => {
                       if (isBooked) return;
-                      const result = setSlotDisabled(slotStation, today, slot.startTime, !isDisabled);
-                      if (!result.ok) {
-                        showNotice(result.error, 'error');
-                        return;
-                      }
-                      showNotice(
-                        `${formatTimeRange12Hour(slot.startTime, slot.endTime)} ${
-                          isDisabled ? 're-enabled' : 'disabled'
-                        } on ${store.stations.find((s) => s.id === slotStation)?.shortName}.`
-                      );
+                      void runAdminAction('setSlotDisabled', {
+                        stationId: slotStation,
+                        date: today,
+                        startTime: slot.startTime,
+                        disabled: !isDisabled,
+                      })
+                        .then(() => showNotice(
+                          `${formatTimeRange12Hour(slot.startTime, slot.endTime)} ${
+                            isDisabled ? 're-enabled' : 'disabled'
+                          } on ${store.stations.find((s) => s.id === slotStation)?.shortName}.`
+                        ))
+                        .catch((error: unknown) =>
+                          showNotice(error instanceof Error ? error.message : 'Could not update this time slot.', 'error')
+                        );
                     }}
                     className={`rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors ${
                       isBooked

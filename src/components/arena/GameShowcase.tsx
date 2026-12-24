@@ -81,7 +81,7 @@ export const GameShowcase: React.FC<GameShowcaseProps> = ({
         type="button"
         onClick={onClose}
         aria-label="Close game showcase"
-        className="sticky ml-auto mr-4 top-[calc(1rem+env(safe-area-inset-top))] z-10 inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/40 bg-black/55 backdrop-blur-sm hover:border-white sm:mr-8 sm:top-8"
+        className="absolute left-4 top-[calc(1rem+env(safe-area-inset-top))] z-10 inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/40 bg-black/55 backdrop-blur-sm hover:border-white sm:left-8 sm:top-8"
       >
         <X className="h-5 w-5" />
       </button>

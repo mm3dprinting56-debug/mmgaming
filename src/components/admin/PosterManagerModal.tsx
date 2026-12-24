@@ -11,16 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import { Game, Poster, Station } from '../../types/models';
+import { useAppContext } from '../../context/StoreContext';
 import { PosterVisual } from '../common/PosterVisual';
 import { ConfirmDialog } from './ConfirmDialog';
 import { StatusBanner, StatusNotice } from './StatusBanner';
-import {
-  addPoster,
-  removePoster,
-  reorderPoster,
-  replacePoster,
-  setPrimaryPoster,
-} from '../../services/catalogService';
 import { processUploadedPosterFile } from '../../services/posterUploadService';
 import { ASSET_PATHS } from '../../data/seedData';
 
@@ -51,6 +45,7 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
   posters,
   onClose,
 }) => {
+  const { runAdminAction } = useAppContext();
   const isSharedCarousel = station.posterRule !== 'carousel-3';
 
   const [notice, setNotice] = useState<StatusNotice | null>(null);
@@ -88,22 +83,24 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
   const processFile = async (
     file: File,
     key: string,
-    onReady: (dataUrl: string, fileName: string, metaLabel: string) => void
+    onReady: (dataUrl: string, fileName: string, metaLabel: string) => Promise<void> | void
   ) => {
     setUploadingKey(key);
     setNotice({ type: 'info', text: `Optimizing "${file.name}" for crisp display...` });
-
-    const result = await processUploadedPosterFile(file);
-    setUploadingKey(null);
-
-    if (!result.ok) {
-      showNotice(result.error, 'error');
-      return;
+    try {
+      const result = await processUploadedPosterFile(file);
+      if (!result.ok) {
+        showNotice(result.error, 'error');
+        return;
+      }
+      const kb = Math.max(1, Math.round(result.byteEstimate / 1024));
+      const metaLabel = `${result.width} × ${result.height}px · ~${kb} KB`;
+      await onReady(result.dataUrl, file.name, metaLabel);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Poster update failed.', 'error');
+    } finally {
+      setUploadingKey(null);
     }
-
-    const kb = Math.max(1, Math.round(result.byteEstimate / 1024));
-    const metaLabel = `${result.width} × ${result.height}px · ~${kb} KB`;
-    onReady(result.dataUrl, file.name, metaLabel);
   };
 
   const handleReplaceFileChange = (e: React.ChangeEvent<HTMLInputElement>, poster: Poster) => {
@@ -112,12 +109,18 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
     input.value = '';
     if (!file) return;
 
-    void processFile(file, poster.id, (dataUrl, fileName, metaLabel) => {
-      const res = replacePoster(poster.id, { imagePath: dataUrl });
-      if (!res.ok) {
-        showNotice(res.error, 'error');
-        return;
+    void processFile(file, poster.id, async (dataUrl, fileName, metaLabel) => {
+      const upload = await runAdminAction('uploadPoster', {
+        fileName,
+        dataUrl,
+      });
+      if (typeof upload.imagePath !== 'string') {
+        throw new Error('The server did not return the uploaded poster URL.');
       }
+      await runAdminAction('replacePoster', {
+        posterId: poster.id,
+        imagePath: upload.imagePath,
+      });
       showNotice(
         `Uploaded "${fileName}" (${metaLabel}) and updated the Customer Website immediately.`
       );
@@ -157,27 +160,41 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
     }
   };
 
-  const handlePublishNewPoster = () => {
+  const handlePublishNewPoster = async () => {
     setCaptionError('');
     if (!stagedImagePath) {
       setCaptionError('Please upload an image or pick built-in artwork first.');
       return;
     }
 
-    const res = addPoster({
-      gameId: game.id,
-      stationId: game.stationId,
-      title: game.name,
-      subtitle:
-        stagedCaption.trim() ||
-        (stagedFileName ? stagedFileName.replace(/\.[^.]+$/, '') : `Slide ${posters.length + 1}`),
-      imagePath: stagedImagePath,
-      makePrimary: makePrimaryOnAdd,
-    });
-
-    if (!res.ok) {
-      showNotice(res.error, 'error');
+    setUploadingKey('add-new');
+    try {
+      let imagePath = stagedImagePath;
+      if (stagedImagePath.startsWith('data:image/')) {
+        const upload = await runAdminAction('uploadPoster', {
+          fileName: stagedFileName || 'poster',
+          dataUrl: stagedImagePath,
+        });
+        if (typeof upload.imagePath !== 'string') {
+          throw new Error('The server did not return the uploaded poster URL.');
+        }
+        imagePath = upload.imagePath;
+      }
+      await runAdminAction('addPoster', {
+        gameId: game.id,
+        stationId: game.stationId,
+        title: game.name,
+        subtitle:
+          stagedCaption.trim() ||
+          (stagedFileName ? stagedFileName.replace(/\.[^.]+$/, '') : `Slide ${posters.length + 1}`),
+        imagePath,
+        makePrimary: makePrimaryOnAdd,
+      });
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not publish the poster.', 'error');
       return;
+    } finally {
+      setUploadingKey(null);
     }
 
     setStagedImagePath('');
@@ -191,13 +208,13 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
     );
   };
 
-  const handleConfirmDeletePoster = () => {
+  const handleConfirmDeletePoster = async () => {
     if (!posterToDelete) return;
-    const res = removePoster(posterToDelete.id);
-    if (!res.ok) {
-      showNotice(res.error, 'error');
-    } else {
+    try {
+      await runAdminAction('removePoster', { posterId: posterToDelete.id });
       showNotice('Poster deleted and Customer Website updated.');
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not remove the poster.', 'error');
     }
     setPosterToDelete(null);
   };
@@ -212,9 +229,9 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
         if (e.target === e.currentTarget && !posterToDelete) onClose();
       }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-pink-500/35 bg-[#140a24]">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] min-h-0 w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-pink-500/35 bg-[#140a24] sm:max-h-[calc(100dvh-2.5rem)]">
         {/* Modal Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4 sm:px-6">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 px-5 py-4 sm:px-6">
           <div className="min-w-0">
             <h2
               id="poster-manager-title"
@@ -239,7 +256,7 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
         </div>
 
         {/* Scrollable Modal Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6 space-y-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 space-y-6">
           <StatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
           {/* SECTION 1: Active Posters */}
@@ -256,7 +273,7 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
             <div className="space-y-3">
               {posters.map((poster, index) => {
                 const isPrimary = index === 0;
-                const isCustomUpload = poster.imagePath.startsWith('data:image/');
+                const isCustomUpload = !POSTER_PRESETS.some((preset) => preset.value === poster.imagePath);
                 const isUploadingThis = uploadingKey === poster.id;
 
                 return (
@@ -307,14 +324,13 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                const res = setPrimaryPoster(poster.id);
-                                if (!res.ok) {
-                                  showNotice(res.error, 'error');
-                                } else {
-                                  showNotice(
+                                void runAdminAction('setPrimaryPoster', { posterId: poster.id })
+                                  .then(() => showNotice(
                                     `"${poster.subtitle || poster.title}" is now the Primary (#1) poster.`
+                                  ))
+                                  .catch((error: unknown) =>
+                                    showNotice(error instanceof Error ? error.message : 'Could not set the primary poster.', 'error')
                                   );
-                                }
                               }}
                               aria-label={`Set poster ${index + 1} as primary`}
                               className="btn-vice-accent inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
@@ -327,7 +343,14 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
                           <button
                             type="button"
                             disabled={index === 0}
-                            onClick={() => reorderPoster(poster.id, 'up')}
+                            onClick={() => {
+                              void runAdminAction('reorderPoster', {
+                                posterId: poster.id,
+                                direction: 'up',
+                              }).catch((error: unknown) =>
+                                showNotice(error instanceof Error ? error.message : 'Could not reorder posters.', 'error')
+                              );
+                            }}
                             aria-label={`Move poster ${index + 1} up`}
                             title="Move up"
                             className="btn-vice-secondary inline-flex items-center justify-center rounded-md p-1.5 disabled:opacity-35"
@@ -338,7 +361,14 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
                           <button
                             type="button"
                             disabled={index === posters.length - 1}
-                            onClick={() => reorderPoster(poster.id, 'down')}
+                            onClick={() => {
+                              void runAdminAction('reorderPoster', {
+                                posterId: poster.id,
+                                direction: 'down',
+                              }).catch((error: unknown) =>
+                                showNotice(error instanceof Error ? error.message : 'Could not reorder posters.', 'error')
+                              );
+                            }}
                             aria-label={`Move poster ${index + 1} down`}
                             title="Move down"
                             className="btn-vice-secondary inline-flex items-center justify-center rounded-md p-1.5 disabled:opacity-35"
@@ -391,12 +421,14 @@ export const PosterManagerModal: React.FC<PosterManagerModalProps> = ({
                           }
                           onChange={(e) => {
                             if (e.target.value) {
-                              const res = replacePoster(poster.id, { imagePath: e.target.value });
-                              if (!res.ok) {
-                                showNotice(res.error, 'error');
-                              } else {
-                                showNotice('Poster updated with built-in artwork.');
-                              }
+                              void runAdminAction('replacePoster', {
+                                posterId: poster.id,
+                                imagePath: e.target.value,
+                              })
+                                .then(() => showNotice('Poster updated with built-in artwork.'))
+                                .catch((error: unknown) =>
+                                  showNotice(error instanceof Error ? error.message : 'Could not update the poster.', 'error')
+                                );
                             }
                           }}
                           className="input-vice flex-1 min-w-[180px] rounded-md px-3 py-2 text-xs"

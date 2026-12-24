@@ -16,13 +16,6 @@ import { StatusBanner, StatusNotice } from '../../components/admin/StatusBanner'
 import { ComputedTimeSlot, StationId } from '../../types/models';
 import { getComputedSlotsForStation } from '../../services/bookingEngine';
 import {
-  addCustomSlot,
-  extendStationSchedule,
-  releaseBookedSlotForNoShow,
-  removeUnbookedSlot,
-  setSlotDisabled,
-} from '../../services/catalogService';
-import {
   BLOCK_DURATION_MINUTES,
   formatReadableDate,
   formatTime12Hour,
@@ -49,7 +42,7 @@ const formatHourlySlotRange = (startTime: string) =>
   );
 
 export const AdminSlotsPage: React.FC = () => {
-  const { store } = useAppContext();
+  const { store, runAdminAction } = useAppContext();
   const today = useMemo(() => getTodayDateString(), []);
   const tomorrow = useMemo(() => getOffsetDateString(1), []);
 
@@ -99,23 +92,28 @@ export const AdminSlotsPage: React.FC = () => {
     }, 4000);
   };
 
-  const handleExtendHours = () => {
+  const handleExtendHours = async () => {
     setHoursError('');
     if (!extOpen || !extClose || extClose <= extOpen) {
       setHoursError('Closing time must be later than opening time.');
       return;
     }
-    const result = extendStationSchedule(stationId, date, extOpen, extClose);
-    if (!result.ok) {
-      showNotice(result.error, 'error');
-      return;
+    try {
+      await runAdminAction('extendStationSchedule', {
+        stationId,
+        date,
+        openTime: extOpen,
+        closeTime: extClose,
+      });
+      showNotice(
+        `Updated ${activeStation.shortName} hours for ${formatReadableDate(date)} (${formatTimeRange12Hour(
+          extOpen,
+          extClose
+        )}).`
+      );
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not update the station schedule.', 'error');
     }
-    showNotice(
-      `Updated ${activeStation.shortName} hours for ${formatReadableDate(date)} (${formatTimeRange12Hour(
-        extOpen,
-        extClose
-      )}).`
-    );
   };
 
   return (
@@ -214,14 +212,17 @@ export const AdminSlotsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const result = addCustomSlot(stationId, date, customStart);
-                  if (!result.ok) {
-                    showNotice(result.error, 'error');
-                    return;
-                  }
-                  showNotice(
-                    `Added ${formatHourlySlotRange(customStart)} slot to ${activeStation.shortName} and synced to Customer Website.`
-                  );
+                  void runAdminAction('addCustomSlot', {
+                    stationId,
+                    date,
+                    startTime: customStart,
+                  })
+                    .then(() => showNotice(
+                      `Added ${formatHourlySlotRange(customStart)} slot to ${activeStation.shortName} and synced to Customer Website.`
+                    ))
+                    .catch((error: unknown) =>
+                      showNotice(error instanceof Error ? error.message : 'Could not add this time slot.', 'error')
+                    );
                 }}
                 className="btn-vice-primary inline-flex items-center gap-1.5 rounded-md px-4 py-2 text-xs font-bold whitespace-nowrap"
               >
@@ -384,14 +385,18 @@ export const AdminSlotsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          const result = setSlotDisabled(stationId, date, slot.startTime, false);
-                          if (!result.ok) {
-                            showNotice(result.error, 'error');
-                            return;
-                          }
-                          showNotice(
-                            `Re-enabled ${formatTimeRange12Hour(slot.startTime, slot.endTime)} on the Customer Website.`
-                          );
+                          void runAdminAction('setSlotDisabled', {
+                            stationId,
+                            date,
+                            startTime: slot.startTime,
+                            disabled: false,
+                          })
+                            .then(() => showNotice(
+                              `Re-enabled ${formatTimeRange12Hour(slot.startTime, slot.endTime)} on the Customer Website.`
+                            ))
+                            .catch((error: unknown) =>
+                              showNotice(error instanceof Error ? error.message : 'Could not enable this slot.', 'error')
+                            );
                         }}
                         className="btn-vice-success inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold"
                       >
@@ -403,14 +408,18 @@ export const AdminSlotsPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            const result = setSlotDisabled(stationId, date, slot.startTime, true);
-                            if (!result.ok) {
-                              showNotice(result.error, 'error');
-                              return;
-                            }
-                            showNotice(
-                              `Disabled ${formatTimeRange12Hour(slot.startTime, slot.endTime)} on the Customer Website.`
-                            );
+                            void runAdminAction('setSlotDisabled', {
+                              stationId,
+                              date,
+                              startTime: slot.startTime,
+                              disabled: true,
+                            })
+                              .then(() => showNotice(
+                                `Disabled ${formatTimeRange12Hour(slot.startTime, slot.endTime)} on the Customer Website.`
+                              ))
+                              .catch((error: unknown) =>
+                                showNotice(error instanceof Error ? error.message : 'Could not disable this slot.', 'error')
+                              );
                           }}
                           className="btn-vice-warning inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold"
                         >
@@ -452,16 +461,20 @@ export const AdminSlotsPage: React.FC = () => {
         confirmLabel="Yes, Release Slot"
         cancelLabel="Keep Booking"
         tone="warning"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (releaseTarget?.bookingId) {
-            const result = releaseBookedSlotForNoShow(releaseTarget.bookingId);
-            if (!result.ok) {
-              showNotice(result.error, 'error');
+            try {
+              await runAdminAction('releaseBookedSlotForNoShow', {
+                bookingId: releaseTarget.bookingId,
+              });
+              showNotice(
+                `Released booking ${releaseTarget.bookingId} back to the available slot pool.`
+              );
+              setReleaseTarget(null);
+            } catch (error) {
+              showNotice(error instanceof Error ? error.message : 'Could not release this slot.', 'error');
               return;
             }
-            showNotice(
-              `Released booking ${releaseTarget.bookingId} back to the available slot pool.`
-            );
           }
           setReleaseTarget(null);
         }}
@@ -484,19 +497,24 @@ export const AdminSlotsPage: React.FC = () => {
         confirmLabel="Yes, Remove Slot"
         cancelLabel="Cancel"
         tone="danger"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (removeTarget) {
-            const result = removeUnbookedSlot(stationId, date, removeTarget.startTime);
-            if (!result.ok) {
-              showNotice(result.error, 'error');
+            try {
+              await runAdminAction('removeUnbookedSlot', {
+                stationId,
+                date,
+                startTime: removeTarget.startTime,
+              });
+              showNotice(
+                `Removed unbooked slot ${formatTimeRange12Hour(
+                  removeTarget.startTime,
+                  removeTarget.endTime
+                )}.`
+              );
+            } catch (error) {
+              showNotice(error instanceof Error ? error.message : 'Could not remove this slot.', 'error');
               return;
             }
-            showNotice(
-              `Removed unbooked slot ${formatTimeRange12Hour(
-                removeTarget.startTime,
-                removeTarget.endTime
-              )}.`
-            );
           }
           setRemoveTarget(null);
         }}

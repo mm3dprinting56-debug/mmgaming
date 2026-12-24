@@ -3,8 +3,27 @@ import { CustomerDetails } from '../types/models';
 export interface CustomerValidationErrors {
   name?: string;
   mobile?: string;
+  email?: string;
   disclaimer?: string;
   sessions?: string;
+}
+
+export function validateGmailAddress(email: string): string | undefined {
+  const normalized = email.trim();
+  const [localPart, domain] = normalized.split('@');
+  if (
+    normalized.length > 254 ||
+    !localPart ||
+    localPart.length > 64 ||
+    localPart.startsWith('.') ||
+    localPart.endsWith('.') ||
+    localPart.includes('..') ||
+    domain?.toLowerCase() !== 'gmail.com' ||
+    !/^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(localPart)
+  ) {
+    return 'Enter a valid Gmail address to receive your verification code.';
+  }
+  return undefined;
 }
 
 export function validateCustomerDetails(customer: CustomerDetails): {

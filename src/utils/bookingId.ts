@@ -21,3 +21,10 @@ export function generateRecordId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}-${Date.now()}-${rand}`;
 }
+
+export function generateClientRequestId(): string {
+  if (typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') {
+    throw new Error('Secure request IDs are not available in this browser.');
+  }
+  return crypto.randomUUID();
+}

@@ -8,14 +8,14 @@ import { CustomerLayout } from '../../layouts/CustomerLayout';
 import { useAppContext } from '../../context/StoreContext';
 import { useBookTransition } from '../../context/TransitionContext';
 import { Game, StationId } from '../../types/models';
-import { getTodayDateString } from '../../utils/dateTime';
+import { getCafeDateString } from '../../utils/dateTime';
 
 const LINE_EASE = [0.16, 1, 0.3, 1] as const;
 
 export const HomePage: React.FC = () => {
   const { store } = useAppContext();
   const { goBook } = useBookTransition();
-  const today = useMemo(() => getTodayDateString(), []);
+  const today = useMemo(() => getCafeDateString(), []);
   const [filter, setFilter] = useState<StationFilter>('all');
 
   // Landing on /#games etc. from another page.
@@ -53,8 +53,8 @@ export const HomePage: React.FC = () => {
         <div aria-hidden="true" className="mm-hero-shade-left pointer-events-none absolute inset-0" />
         <div aria-hidden="true" className="mm-hero-shade-bottom pointer-events-none absolute inset-0" />
 
-        <div className="relative mx-auto w-full max-w-[1360px] px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-40 sm:px-6 lg:px-8 lg:pb-24">
-          <h1 className="mm-display text-[clamp(2.6rem,10vw,9.5rem)]">
+        <div className="relative mx-auto w-full max-w-none px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-40 sm:px-6 lg:px-[7.5vw] lg:pb-24">
+          <h1 className="mm-display text-[clamp(3rem,11vw,11rem)]">
             {['Enter the game.', 'Live the thrill.'].map((line, i) => (
               <span key={line} className="block overflow-hidden pb-[0.04em]">
                 <motion.span
@@ -70,8 +70,7 @@ export const HomePage: React.FC = () => {
           </h1>
 
           <p className="mt-6 max-w-xl text-base leading-relaxed text-white/85 sm:text-lg">
-            Your next gaming adventure starts here. Explore premium gaming stations, experience realistic gameplay and
-            reserve your session.
+            Your next gaming adventure starts here. Explore premium gaming stations and check live session availability.
           </p>
 
           <div className="mt-8 flex flex-wrap gap-3">

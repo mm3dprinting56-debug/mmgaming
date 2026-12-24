@@ -24,7 +24,15 @@ const NAV_ITEMS: Array<{ id: string; label: string }> = [
 ];
 
 export const CustomerLayout: React.FC<CustomerLayoutProps> = ({ children }) => {
-  const { pathname, navigate, store } = useAppContext();
+  const {
+    pathname,
+    navigate,
+    store,
+    publicData,
+    publicDataStatus,
+    publicDataError,
+    refreshPublicData,
+  } = useAppContext();
   const { goBook } = useBookTransition();
   const isHome = pathname === '/';
   const [scrolled, setScrolled] = useState(false);
@@ -99,14 +107,14 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({ children }) => {
           <LiveStrip />
         </div>
 
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:h-20 lg:px-[4.75vw]">
           <button
             type="button"
             onClick={() => (isHome ? goSection('home') : navigate('/'))}
             className="shrink-0 text-left"
             aria-label={`${settings.businessName} home`}
           >
-            <BrandLogo businessName={settings.businessName} />
+            <BrandLogo businessName={settings.businessName} showName />
           </button>
 
           <nav aria-label="Primary" className="hidden items-center gap-7 lg:flex">
@@ -174,14 +182,36 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({ children }) => {
         </AnimatePresence>
       </header>
 
-      <main className={`flex-1 ${isHome ? '' : 'pt-16'}`}>{children}</main>
+      {publicData && publicDataStatus === 'loading' && (
+        <div className="mt-16 border-b border-[var(--mm-line)] px-4 py-2 text-center text-sm text-[var(--mm-text-dim)] lg:mt-20" role="status">
+          Refreshing live cafe data…
+        </div>
+      )}
+      {publicData && publicDataStatus === 'error' && (
+        <div className="mt-16 flex flex-wrap items-center justify-center gap-2 border-b border-red-700/30 bg-red-50 px-4 py-2 text-center text-sm text-red-900 lg:mt-20" role="alert">
+          <span>
+            {publicDataError || 'Could not refresh cafe data.'} Showing the last successfully loaded information.
+          </span>
+          <button
+            type="button"
+            className="font-semibold underline"
+            onClick={() => void refreshPublicData().catch(() => {})}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <main className={`flex-1 ${isHome || (publicData && publicDataStatus !== 'ready') ? '' : 'pt-16 lg:pt-20'}`}>
+        {children}
+      </main>
 
       <footer id="contact" className="mm-footer no-print border-t px-4 pb-8 pt-16 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-[1360px] gap-12 md:grid-cols-12">
           <div className="md:col-span-5">
             <BrandLogo businessName={settings.businessName} />
             <p className="mm-muted mt-5 max-w-sm text-base leading-relaxed">
-              Book one-hour sessions on four dedicated gaming stations and get a Booking ID instantly.
+              Explore four dedicated gaming stations and check live session availability.
             </p>
           </div>
 
