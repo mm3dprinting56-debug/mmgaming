@@ -443,8 +443,8 @@
 }
 
 @page receipt {
-  size: 420pt 726pt;
-  margin: 0;
+  size: A4 portrait;
+  margin: 8mm;
 }
 
 /* Clean print stylesheet for booking receipts */
@@ -504,20 +504,20 @@
     page: receipt;
     box-sizing: border-box !important;
     width: 100% !important;
-    max-width: none !important;
-    min-height: 726pt !important;
+    max-width: 140mm !important;
+    min-height: 0 !important;
     margin: 0 !important;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
   .mm-confirmation-page .print-receipt-sheet header img {
-    width: 128px !important;
-    height: 128px !important;
+    width: 96px !important;
+    height: 96px !important;
   }
 
   .mm-confirmation-page .print-receipt-sheet footer img {
-    width: 96px !important;
-    height: 96px !important;
+    width: 72px !important;
+    height: 72px !important;
   }
 }

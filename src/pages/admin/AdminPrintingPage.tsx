@@ -55,9 +55,9 @@ export const AdminPrintingPage: React.FC = () => {
         </button>
       }
     >
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      <div className="admin-print-layout grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {settingsError && (
-          <p className="lg:col-span-12 rounded-lg border border-red-400/30 bg-red-950/30 px-4 py-3 text-sm text-red-200" role="alert">
+          <p className="no-print lg:col-span-12 rounded-lg border border-red-400/30 bg-red-950/30 px-4 py-3 text-sm text-red-200" role="alert">
             {settingsError}
           </p>
         )}
@@ -177,11 +177,13 @@ export const AdminPrintingPage: React.FC = () => {
           </div>
 
           {activeBooking ? (
-            <ReceiptSheet
-              booking={activeBooking}
-              settings={store.settings}
-              compactWidth={paperWidth === '80mm'}
-            />
+            <div className={`admin-print-page ${paperWidth === '80mm' ? 'admin-print-page--thermal' : ''}`}>
+              <ReceiptSheet
+                booking={activeBooking}
+                settings={store.settings}
+                compactWidth={paperWidth === '80mm'}
+              />
+            </div>
           ) : (
             <div className="admin-surface rounded-xl p-10 text-center text-sm text-[#cbbcd9]">
               No bookings available to preview yet.

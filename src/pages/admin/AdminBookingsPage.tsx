@@ -32,7 +32,7 @@ import { formatReadableDate, formatTimeRange12Hour, getCafeDateString } from '..
 import { formatCurrency } from '../../utils/priceCalculator';
 
 export const AdminBookingsPage: React.FC = () => {
-  const { store, search, refreshAdminData } = useAppContext();
+  const { store, search, refreshAdminData, runAdminActivity } = useAppContext();
   const token = getAdminSessionToken();
 
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -58,13 +58,13 @@ export const AdminBookingsPage: React.FC = () => {
     setIsLoading(true);
     setApiError(null);
     try {
-      setBookings(await getAdminBookings(token));
+      setBookings(await runAdminActivity(() => getAdminBookings(token)));
     } catch (error) {
       setApiError(error instanceof Error ? error.message : 'Could not load admin bookings.');
     } finally {
       setIsLoading(false);
     }
-  }, [token]);
+  }, [runAdminActivity, token]);
 
   useEffect(() => {
     void refreshBookings();
@@ -121,11 +121,15 @@ export const AdminBookingsPage: React.FC = () => {
 
   const handleCompleteBooking = async (booking: Booking) => {
     try {
-      const updated = await updateAdminBookingStatus(booking.id, 'Completed', token);
-      setBookings((current) => current.map((item) => item.id === updated.id ? updated : item));
-      showNotice(`Booking ${booking.id} marked as Completed.`);
-      void refreshAdminData().catch((error: unknown) => {
-        setApiError(error instanceof Error ? error.message : 'Booking changed, but admin data refresh failed.');
+      await runAdminActivity(async () => {
+        const updated = await updateAdminBookingStatus(booking.id, 'Completed', token);
+        setBookings((current) => current.map((item) => item.id === updated.id ? updated : item));
+        showNotice(`Booking ${booking.id} marked as Completed.`);
+        try {
+          await refreshAdminData();
+        } catch (error) {
+          setApiError(error instanceof Error ? error.message : 'Booking changed, but admin data refresh failed.');
+        }
       });
     } catch (error) {
       showNotice(error instanceof Error ? error.message : 'Could not complete the booking.', 'error');
@@ -135,12 +139,16 @@ export const AdminBookingsPage: React.FC = () => {
   const handleConfirmCancel = async () => {
     if (!cancelTarget) return;
     try {
-      const updated = await updateAdminBookingStatus(cancelTarget.id, 'Cancelled', token);
-      setBookings((current) => current.map((item) => item.id === updated.id ? updated : item));
-      showNotice(`Booking ${cancelTarget.id} cancelled and all reserved time slots reopened.`);
-      setCancelTarget(null);
-      void refreshAdminData().catch((error: unknown) => {
-        setApiError(error instanceof Error ? error.message : 'Booking changed, but admin data refresh failed.');
+      await runAdminActivity(async () => {
+        const updated = await updateAdminBookingStatus(cancelTarget.id, 'Cancelled', token);
+        setBookings((current) => current.map((item) => item.id === updated.id ? updated : item));
+        showNotice(`Booking ${cancelTarget.id} cancelled and all reserved time slots reopened.`);
+        setCancelTarget(null);
+        try {
+          await refreshAdminData();
+        } catch (error) {
+          setApiError(error instanceof Error ? error.message : 'Booking changed, but admin data refresh failed.');
+        }
       });
     } catch (error) {
       showNotice(error instanceof Error ? error.message : 'Could not cancel the booking.', 'error');
@@ -176,6 +184,7 @@ export const AdminBookingsPage: React.FC = () => {
           <AdminWalkInBookingForm
             token={token}
             localStore={store}
+            runAdminActivity={runAdminActivity}
             onCancel={() => setCreateBookingOpen(false)}
             onCreated={(result) => {
               const booking = result.booking;
@@ -190,7 +199,7 @@ export const AdminBookingsPage: React.FC = () => {
                       : ''
                 }`
               );
-              void refreshAdminData().catch((error: unknown) => {
+              void runAdminActivity(() => refreshAdminData()).catch((error: unknown) => {
                 setApiError(error instanceof Error ? error.message : 'Booking created, but admin data refresh failed.');
               });
             }}
@@ -535,6 +544,7 @@ export const AdminBookingsPage: React.FC = () => {
 interface AdminWalkInBookingFormProps {
   token: string;
   localStore: GameCentreStore;
+  runAdminActivity: <T>(operation: () => Promise<T>) => Promise<T>;
   onCancel: () => void;
   onCreated: (result: BookingCreationResult) => void;
 }
@@ -542,6 +552,7 @@ interface AdminWalkInBookingFormProps {
 const AdminWalkInBookingForm: React.FC<AdminWalkInBookingFormProps> = ({
   token,
   localStore,
+  runAdminActivity,
   onCancel,
   onCreated,
 }) => {
@@ -562,11 +573,11 @@ const AdminWalkInBookingForm: React.FC<AdminWalkInBookingFormProps> = ({
   const loadCatalog = useCallback(async () => {
     setCatalogError(null);
     try {
-      setPublicData(await getPublicData());
+      setPublicData(await runAdminActivity(() => getPublicData()));
     } catch (error) {
       setCatalogError(error instanceof Error ? error.message : 'Could not load available games and slots.');
     }
-  }, []);
+  }, [runAdminActivity]);
 
   useEffect(() => {
     void loadCatalog();
@@ -679,18 +690,20 @@ const AdminWalkInBookingForm: React.FC<AdminWalkInBookingFormProps> = ({
     setFormError(null);
     setIsSubmitting(true);
     try {
-      const result = await createAdminBooking(
-        {
-          clientRequestId: generateClientRequestId(),
-          customer: {
-            name: customerName.trim(),
-            mobile: customerMobile.trim(),
-            email: customerEmail.trim(),
+      const result = await runAdminActivity(() =>
+        createAdminBooking(
+          {
+            clientRequestId: generateClientRequestId(),
+            customer: {
+              name: customerName.trim(),
+              mobile: customerMobile.trim(),
+              email: customerEmail.trim(),
+            },
+            sessions,
+            disclaimerAccepted: true,
           },
-          sessions,
-          disclaimerAccepted: true,
-        },
-        token
+          token
+        )
       );
       onCreated(result);
     } catch (error) {

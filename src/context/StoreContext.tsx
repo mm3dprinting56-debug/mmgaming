@@ -28,6 +28,7 @@ interface AppContextValue {
   adminLoggedIn: boolean;
   adminDataStatus: 'idle' | 'loading' | 'ready' | 'error';
   adminDataError: string | null;
+  pendingAdminRequests: number;
   adminUsername: string;
   adminCustomers: AdminData['customers'];
   adminNotifications: AdminData['notifications'];
@@ -37,6 +38,7 @@ interface AppContextValue {
   loginAdmin: (username: string, password: string) => Promise<void>;
   logoutAdmin: (revokeServerSession?: boolean) => Promise<void>;
   refreshAdminData: () => Promise<AdminData>;
+  runAdminActivity: <T>(operation: () => Promise<T>) => Promise<T>;
   runAdminAction: (action: AdminAction, payload: object) => Promise<Record<string, unknown>>;
   publicData: PublicData | null;
   publicDataStatus: 'loading' | 'ready' | 'error';
@@ -109,6 +111,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [adminDataStatus, setAdminDataStatus] =
     useState<AppContextValue['adminDataStatus']>('idle');
   const [adminDataError, setAdminDataError] = useState<string | null>(null);
+  const [pendingAdminRequests, setPendingAdminRequests] = useState(0);
   const [adminUsername, setAdminUsername] = useState('');
   const [adminCustomers, setAdminCustomers] = useState<AdminData['customers']>([]);
   const [adminNotifications, setAdminNotifications] = useState<AdminData['notifications']>([]);
@@ -124,6 +127,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     : publicData
       ? storeFromPublicData(publicData)
       : EMPTY_STORE;
+
+  const runAdminActivity = useCallback(async <T,>(operation: () => Promise<T>): Promise<T> => {
+    setPendingAdminRequests((count) => count + 1);
+    try {
+      return await operation();
+    } finally {
+      setPendingAdminRequests((count) => count - 1);
+    }
+  }, []);
 
   const refreshAdminData = useCallback(async () => {
     const token = getAdminSessionToken();
@@ -270,7 +282,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const token = getAdminSessionToken();
     let logoutError: unknown;
     try {
-      if (revokeServerSession && token) await requestAdminLogout(token);
+      if (revokeServerSession && token) {
+        await runAdminActivity(() => requestAdminLogout(token));
+      }
     } catch (error) {
       logoutError = error;
     } finally {
@@ -278,7 +292,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAdminLoggedIn(false);
     }
     if (logoutError) throw logoutError;
-  }, []);
+  }, [runAdminActivity]);
 
   const runAdminAction = useCallback(
     async (action: AdminAction, payload: object) => {
@@ -287,19 +301,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAdminLoggedIn(false);
         throw new ApiError('A backend admin session is required.', 'AUTH_REQUIRED');
       }
-      try {
-        const result = await performAdminAction(action, payload, token);
-        await refreshAdminData();
-        return result;
-      } catch (error) {
-        if (error instanceof ApiError && error.errorCode === 'AUTH_REQUIRED') {
-          clearAdminSessionToken();
-          setAdminLoggedIn(false);
+      return runAdminActivity(async () => {
+        try {
+          const result = await performAdminAction(action, payload, token);
+          await refreshAdminData();
+          return result;
+        } catch (error) {
+          if (error instanceof ApiError && error.errorCode === 'AUTH_REQUIRED') {
+            clearAdminSessionToken();
+            setAdminLoggedIn(false);
+          }
+          throw error;
         }
-        throw error;
-      }
+      });
     },
-    [refreshAdminData]
+    [refreshAdminData, runAdminActivity]
   );
 
   return (
@@ -311,6 +327,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         adminLoggedIn,
         adminDataStatus,
         adminDataError,
+        pendingAdminRequests,
         adminUsername,
         adminCustomers,
         adminNotifications,
@@ -320,6 +337,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginAdmin,
         logoutAdmin,
         refreshAdminData,
+        runAdminActivity,
         runAdminAction,
         publicData,
         publicDataStatus,

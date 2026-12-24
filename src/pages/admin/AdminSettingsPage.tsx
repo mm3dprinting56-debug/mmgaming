@@ -15,7 +15,7 @@ interface SettingsErrors {
 }
 
 export const AdminSettingsPage: React.FC = () => {
-  const { store, logoutAdmin, navigate, runAdminAction } = useAppContext();
+  const { store, logoutAdmin, navigate, runAdminActivity, runAdminAction } = useAppContext();
 
   const [businessName, setBusinessName] = useState(store.settings.businessName);
   const [supportContact, setSupportContact] = useState(store.settings.supportContact);
@@ -178,7 +178,9 @@ export const AdminSettingsPage: React.FC = () => {
 
     setPasswordSaving(true);
     try {
-      await changeAdminPassword(currentPassword, newPassword, getAdminSessionToken());
+      await runAdminActivity(() =>
+        changeAdminPassword(currentPassword, newPassword, getAdminSessionToken())
+      );
       await logoutAdmin(false);
       navigate('/admin/login?passwordChanged=1');
     } catch (error) {

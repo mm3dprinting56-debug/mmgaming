@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../context/StoreContext';
 import { BrandLogo } from '../components/common/BrandLogo';
+import { HorseLoadingIndicator } from '../components/common/HorseLoadingIndicator';
 import { Button, IconButton, PageHeader } from '../components/admin/ui';
 
 const ADMIN_NAV = [
@@ -41,7 +42,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   headerAction,
   children,
 }) => {
-  const { store, pathname, navigate, logoutAdmin } = useAppContext();
+  const { store, pathname, navigate, logoutAdmin, pendingAdminRequests } = useAppContext();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
 
@@ -84,7 +85,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   };
 
   return (
-    <div className="admin-shell admin-layout">
+    <div className="admin-shell admin-layout" aria-busy={pendingAdminRequests > 0}>
       {sidebarOpen && (
         <button
           type="button"
@@ -179,6 +180,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           <div className="admin-content__inner">{children}</div>
         </main>
       </div>
+
+      {pendingAdminRequests > 0 && (
+        <div className="admin-action-loading" role="status" aria-live="polite">
+          <div className="admin-action-loading__panel">
+            <HorseLoadingIndicator className="admin-action-loading__horse" />
+            <span>Syncing with the backend…</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
