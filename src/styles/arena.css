@@ -398,11 +398,8 @@
     white-space: nowrap;
   }
   .mm-header-brand {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    z-index: 1;
-    transform: translate(-50%, -50%);
+    position: static;
+    transform: none;
   }
   .mm-header .mm-header-brand__logo .mm-brand-icon { display: none; }
   .mm-header .mm-header-brand__logo { gap: 0; }
