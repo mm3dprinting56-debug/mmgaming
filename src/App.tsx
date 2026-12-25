@@ -1,5 +1,5 @@
 import { MotionConfig } from 'motion/react';
-import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useEffect } from 'react';
 import { AppProvider, useAppContext } from './context/StoreContext';
 import { TransitionProvider } from './context/TransitionContext';
 import { LoadingScreen } from './components/common/LoadingScreen';
@@ -33,6 +33,37 @@ const AppRouter: React.FC = () => {
   // Normalize trailing slash (except root "/")
   const normalizedPath =
     pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+
+  useEffect(() => {
+    const isHome = normalizedPath === '/' || normalizedPath === '';
+    document.title = isHome
+      ? 'MM Gaming Cafe | PS5, PS4 & Racing in Kovilpatti'
+      : normalizedPath === '/book'
+        ? 'Book a Gaming Session | MM Gaming Cafe'
+        : normalizedPath.startsWith('/booking/')
+          ? 'Booking Confirmation | MM Gaming Cafe'
+          : normalizedPath.startsWith('/admin')
+            ? 'Admin | MM Gaming Cafe'
+            : 'MM Gaming Cafe';
+
+    let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (!robots) {
+      robots = document.createElement('meta');
+      robots.name = 'robots';
+      document.head.appendChild(robots);
+    }
+    robots.content = isHome ? 'index,follow' : 'noindex,nofollow';
+
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (isHome) {
+      const homeCanonical = canonical || document.createElement('link');
+      homeCanonical.rel = 'canonical';
+      homeCanonical.href = 'https://www.mmgamingcafe.online/';
+      if (!canonical) document.head.appendChild(homeCanonical);
+    } else {
+      canonical?.remove();
+    }
+  }, [normalizedPath]);
 
   if (!normalizedPath.startsWith('/admin') && !publicData && publicDataStatus === 'loading') {
     return <LoadingScreen label="Loading MM Gaming Cafe availability…" />;

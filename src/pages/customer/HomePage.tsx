@@ -55,7 +55,7 @@ export const HomePage: React.FC = () => {
 
         <div className="relative mx-auto w-full max-w-none px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-40 sm:px-6 lg:px-[7.5vw] lg:pb-24">
           <h1 className="mm-display text-[clamp(3rem,11vw,11rem)]">
-            {['Enter the game.', 'Live the thrill.'].map((line, i) => (
+            {["Kovilpatti's gaming", 'arena starts here.'].map((line, i) => (
               <span key={line} className="block overflow-hidden pb-[0.04em]">
                 <motion.span
                   className="block"
@@ -70,7 +70,8 @@ export const HomePage: React.FC = () => {
           </h1>
 
           <p className="mt-6 max-w-xl text-base leading-relaxed text-white/85 sm:text-lg">
-            Your next gaming adventure starts here. Explore premium gaming stations and check live session availability.
+            Visit MM Gaming Cafe in Kovilpatti, Tamil Nadu for PS5 and PS4 gaming, PC racing simulators, and JCB Sand.
+            Check live availability and book your gaming session online.
           </p>
 
           <div className="mt-8 flex flex-wrap gap-3">
@@ -87,6 +88,46 @@ export const HomePage: React.FC = () => {
       <GameExplorer filter={filter} onFilterChange={setFilter} onBookGame={bookGame} />
       <StationsSection onExplore={exploreStation} onBook={bookStation} />
       <AboutSection />
+      <section id="faq" aria-labelledby="faq-title" className="px-4 py-20 sm:px-6 lg:px-8 lg:py-28">
+        <div className="mx-auto max-w-4xl">
+          <h2 id="faq-title" className="mm-display text-4xl sm:text-5xl">
+            MM Gaming Cafe FAQs
+          </h2>
+          <div className="mt-8 divide-y divide-[var(--mm-line)] border-y border-[var(--mm-line)]">
+            <details className="py-5">
+              <summary className="cursor-pointer text-lg font-semibold">Where is MM Gaming Cafe?</summary>
+              <p className="mm-muted mt-3">
+                MM Gaming Cafe is in Kovilpatti, Tamil Nadu, India. Call +91 78128 88694 for public enquiries.
+              </p>
+            </details>
+            <details className="py-5">
+              <summary className="cursor-pointer text-lg font-semibold">
+                What gaming experiences can I find at MM Gaming Cafe?
+              </summary>
+              <p className="mm-muted mt-3">
+                Explore PS5 and PS4 gaming, PC racing simulations with a wheel and pedals, and a JCB Sand simulator.
+                Check the current game listing for live status before booking.
+              </p>
+            </details>
+            <details className="py-5">
+              <summary className="cursor-pointer text-lg font-semibold">How do I book a gaming session?</summary>
+              <p className="mm-muted mt-3">
+                Choose a station, game, date, and available time on the booking page. Verify your email with the code
+                sent to you to complete the reservation. Availability is shown live.
+              </p>
+            </details>
+            <details className="py-5">
+              <summary className="cursor-pointer text-lg font-semibold">
+                How can I check opening hours and availability?
+              </summary>
+              <p className="mm-muted mt-3">
+                See the current status strip and select a date and time on the booking page to view the schedule and
+                available slots.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
     </CustomerLayout>
   );
 };
