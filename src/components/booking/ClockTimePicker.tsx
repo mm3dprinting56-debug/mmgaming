@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { Keyboard, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { ComputedTimeSlot } from '../../types/models';
-import { formatTime12Hour, timeToMinutes } from '../../utils/dateTime';
+import { timeToMinutes } from '../../utils/dateTime';
 
 interface Props {
   label: 'Start time' | 'End time';
@@ -35,8 +35,6 @@ export const ClockTimePicker: React.FC<Props> = ({
   const initial = Number.isNaN(initialMinutes) ? 9 * 60 : initialMinutes;
   const [hour24, setHour24] = useState(initial === 1440 ? 24 : Math.floor(initial / 60));
   const [period, setPeriod] = useState(hour24 >= 12 && hour24 < 24 ? 'PM' : 'AM');
-  const [typed, setTyped] = useState(false);
-  const [typedValue, setTypedValue] = useState(value ? formatTime12Hour(value).replace(' ', '') : '');
   const [error, setError] = useState('');
 
   const availableStarts = useMemo(() => new Set(slots.filter((s) => s.status === 'available').map((s) => s.startTime)), [slots]);
@@ -71,7 +69,7 @@ export const ClockTimePicker: React.FC<Props> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
       if (e.key === 'Tab' && dialogRef.current) {
-        const focusable = dialogRef.current.querySelectorAll<HTMLElement>('button, input');
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>('button');
         if (!focusable.length) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
@@ -118,25 +116,11 @@ export const ClockTimePicker: React.FC<Props> = ({
     setError('');
   };
 
-  const applyTyped = () => {
-    const match = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(typedValue.trim());
-    if (!match) { setError('Enter time as hh:mm AM or PM.'); return; }
-    let h = Number(match[1]);
-    const m = Number(match[2]);
-    const p = match[3].toUpperCase();
-    if (h < 1 || h > 12 || m !== 0) { setError('Choose an on-the-hour time, such as 10:00 AM.'); return; }
-    const h24 = to24Hour(h, p);
-    const time = h24 === 24 ? '24:00' : `${String(h24).padStart(2, '0')}:00`;
-    if (!isSelectable(h24)) { setError('That time is not available.'); return; }
-    onChange(time);
-    onClose();
-  };
-
   const selectedAngle = dialAngle(displayHour);
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-3 sm:p-4"
       role="presentation"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
@@ -146,11 +130,14 @@ export const ClockTimePicker: React.FC<Props> = ({
         role="dialog"
         aria-modal="true"
         aria-label={`${label} picker`}
-        className="flex w-full max-w-[360px] flex-col gap-4 overflow-visible rounded-t-2xl bg-white p-5 text-[var(--mm-text)] shadow-2xl sm:rounded-2xl"
-        style={{ maxHeight: '100dvh', overflowY: 'auto' }}
-        initial={reduced ? false : { y: 30, opacity: 0 }}
+        className="flex w-full max-w-[360px] flex-col gap-3 overflow-visible rounded-2xl bg-white p-4 text-[var(--mm-text)] shadow-2xl sm:gap-4 sm:p-5"
+        style={{
+          maxHeight: 'calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1.5rem)',
+          overflowY: 'auto',
+        }}
+        initial={reduced ? false : { y: 12, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 30, opacity: 0 }}
+        exit={{ y: 12, opacity: 0 }}
       >
         <div className="flex items-center justify-between">
           <span className="text-sm font-semibold">{label}</span>
@@ -160,11 +147,11 @@ export const ClockTimePicker: React.FC<Props> = ({
         </div>
 
         <div className="flex items-center justify-center gap-2">
-          <span className="mm-display min-h-11 px-1 text-5xl" aria-label="Selected hour">
+          <span className="mm-display min-h-11 px-1 text-4xl sm:text-5xl" aria-label="Selected hour">
             {displayHour}
           </span>
-          <span className="mm-display text-5xl" aria-hidden="true">:</span>
-          <span className="mm-display min-h-11 px-1 text-5xl" aria-label="Minutes">00</span>
+          <span className="mm-display text-4xl sm:text-5xl" aria-hidden="true">:</span>
+          <span className="mm-display min-h-11 px-1 text-4xl sm:text-5xl" aria-label="Minutes">00</span>
           <div className="ml-2 flex flex-col overflow-hidden rounded-md border">
             {(['AM', 'PM'] as const).map((p) => (
               <button
@@ -183,21 +170,9 @@ export const ClockTimePicker: React.FC<Props> = ({
           </div>
         </div>
 
-        {typed ? (
-          <div className="flex flex-col gap-2">
-            <label htmlFor="clock-time-input" className="text-sm font-semibold">Type time</label>
-            <input
-              id="clock-time-input"
-              value={typedValue}
-              onChange={(e) => setTypedValue(e.target.value)}
-              aria-describedby={error ? 'clock-error' : undefined}
-              placeholder="10:00 AM"
-              className="mm-input"
-            />
-          </div>
-        ) : (
-          <div
+        <div
             className="relative mx-auto aspect-square w-full max-w-[280px] rounded-full bg-[var(--mm-surface-2)]"
+            style={{ width: 'min(72vw, 280px, 36dvh)' }}
             role="group"
             aria-label="Hour dial"
           >
@@ -240,25 +215,13 @@ export const ClockTimePicker: React.FC<Props> = ({
                 </button>
               );
             })}
-          </div>
-        )}
+        </div>
 
         {error && <p id="clock-error" role="alert" className="text-sm font-medium text-red-700">{error}</p>}
 
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setTyped((v) => !v)}
-            className="inline-flex min-h-11 items-center gap-2 px-1 text-sm font-semibold"
-            aria-label="Switch to typed time entry"
-          >
-            <Keyboard className="h-5 w-5" />
-            Keyboard
-          </button>
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="mm-btn mm-btn-ghost mm-btn-sm">Cancel</button>
-            <button type="button" onClick={typed ? applyTyped : commit} className="mm-btn mm-btn-primary mm-btn-sm">OK</button>
-          </div>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="mm-btn mm-btn-ghost mm-btn-sm">Cancel</button>
+          <button type="button" onClick={commit} className="mm-btn mm-btn-primary mm-btn-sm">OK</button>
         </div>
       </motion.div>
     </div>

@@ -1439,38 +1439,40 @@ export const BookingPage: React.FC = () => {
                   </button>
                 )}
               </div>
-              <div className="mm-booking-mobile-bar">
-                <div className="min-w-0">
-                  <span className="mm-subtle block text-sm">Total</span>
-                  <strong className="font-mono text-lg tabular-nums">
-                    {formatCurrency(enrichedCart.length > 0 ? combinedTotal : currentQuote?.sessionTotal || 0, symbol)}
-                  </strong>
-                </div>
-                {step > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => go(step - 1)}
-                    disabled={mobileBackDisabled}
-                    aria-label={`Back to ${STEPS[step - 2].label}`}
-                    className="mm-btn mm-btn-ghost mm-btn-sm shrink-0 px-3 disabled:opacity-50"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                    <span>Back</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleMobileNext}
-                  disabled={mobileNextDisabled}
-                  className="mm-btn mm-btn-primary mm-btn-sm flex-1 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {mobileNextBusy && <HorseLoadingIndicator />}
-                  {mobileNextBusy ? (step === 3 ? 'Reserving…' : 'Sending…') : mobileNextLabel}
-                  {!mobileNextDisabled && !mobileNextBusy && <ArrowRight className="h-4 w-4" />}
-                </button>
-              </div>
             </aside>
           </div>
+          {step !== 5 && (
+            <div className="mm-booking-mobile-bar">
+              <div className="min-w-0">
+                <span className="mm-subtle block text-sm">Total</span>
+                <strong className="font-mono text-lg tabular-nums">
+                  {formatCurrency(enrichedCart.length > 0 ? combinedTotal : currentQuote?.sessionTotal || 0, symbol)}
+                </strong>
+              </div>
+              {step > 1 && (
+                <button
+                  type="button"
+                  onClick={() => go(step - 1)}
+                  disabled={mobileBackDisabled}
+                  aria-label={`Back to ${STEPS[step - 2].label}`}
+                  className="mm-btn mm-btn-ghost mm-btn-sm shrink-0 px-3 disabled:opacity-50"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Back</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleMobileNext}
+                disabled={mobileNextDisabled}
+                className="mm-btn mm-btn-primary mm-btn-sm flex-1 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {mobileNextBusy && <HorseLoadingIndicator />}
+                {mobileNextBusy ? (step === 3 ? 'Reserving…' : 'Sending…') : mobileNextLabel}
+                {!mobileNextDisabled && !mobileNextBusy && <ArrowRight className="h-4 w-4" />}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
